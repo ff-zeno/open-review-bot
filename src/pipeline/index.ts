@@ -14,6 +14,7 @@ import { renderPacket } from "../finders/render.ts";
 import { modelProvider, runScheduledPasses, timeoutForModel } from "../finders/schedule.ts";
 import type { LlmCall } from "../llm/client.ts";
 import { cacheGroupKey } from "../llm/request.ts";
+import { callClaudeFinder } from "../runners/claude-code.ts";
 import { invocationTag } from "../metrics/run-cost.ts";
 import {
   DEFAULT_DEEPSEEK_TOKEN_BUDGET,
@@ -235,6 +236,7 @@ export async function runFinderEnsemble(opts: {
   signal?: AbortSignal;
   /** Test seam: the model call (default: the direct API client). */
   call?: LlmCall;
+  claudeBinary?: string;
   jobAttempt?: number;
   ensemble?: EnsembleKind;
   isRelease?: boolean;
@@ -252,6 +254,9 @@ export async function runFinderEnsemble(opts: {
   });
   const overrides = opts.stages.timeout_overrides ?? DEFAULT_TIMEOUT_OVERRIDES;
   const providerConcurrency = { ...DEFAULT_PROVIDER_CONCURRENCY, ...opts.stages.provider_concurrency };
+  const onCreditExhaustion: LlmCall | undefined = opts.stages.claude_code_on_credit_exhaustion
+    ? req => callClaudeFinder(req, opts.claudeBinary ?? "claude")
+    : undefined;
   type Row = PassRecord & { usage?: { cacheRead?: number; cacheWrite?: number; cost?: { total?: number } } | null };
   // Packet tokens per item, the prefix size a Refuseless sibling should read from cache.
   const prefixTokens: number[] = [];
@@ -274,6 +279,7 @@ export async function runFinderEnsemble(opts: {
           idleTimeoutSec: opts.stages.idle_timeout_s,
           signal: opts.signal,
           call: opts.call,
+          onCreditExhaustion,
           onReady: ready,
           jobAttempt: opts.jobAttempt,
           deadlineMs: opts.deadlineMs,
@@ -309,6 +315,7 @@ export async function runFinderEnsemble(opts: {
             workDir: modelWorkDir,
             timeoutSec: timeoutForModel(spec.model, opts.stages.timeout_s, overrides),
             idleTimeoutSec: opts.stages.idle_timeout_s,
+            onCreditExhaustion,
             signal: opts.signal, call: opts.call, onReady: ready, jobAttempt: opts.jobAttempt, deadlineMs: opts.deadlineMs,
           });
         },
@@ -344,7 +351,7 @@ export async function runFinderEnsemble(opts: {
  */
 export function warnColdSiblings(
   items: { model: string; group: string }[],
-  results: Array<{ usage?: { cacheRead?: number; cacheWrite?: number } | null; error?: string } | undefined>,
+  results: Array<{ usage?: { cacheRead?: number; cacheWrite?: number } | null; error?: string; subscriptionRetry?: boolean } | undefined>,
   primers: Set<number>,
   prefixTokens: number[],
   log: (msg: string) => void,
@@ -354,7 +361,7 @@ export function warnColdSiblings(
   items.forEach((item, idx) => {
     const rec = results[idx];
     const primer = primerOf.get(item.group);
-    if (primers.has(idx) || primer == null || !rec?.usage || rec.error) return;
+    if (primers.has(idx) || primer == null || !rec?.usage || rec.error || rec.subscriptionRetry || results[primer]?.subscriptionRetry) return;
     const primed = results[primer]?.usage;
     const prefix = modelProvider(item.model) === "anthropic"
       ? (primed?.cacheRead ?? 0) + (primed?.cacheWrite ?? 0)
@@ -587,6 +594,7 @@ export async function runV2Pipeline(opts: RunV2Opts): Promise<PipelineResult> {
     log(estimateLine);
     const records = await timed("finders", clock, () => runFinderEnsemble({
       built, stages: finderStages, runDir, promptDir, signal: opts.signal, call: opts.finderCall, jobAttempt: attempt, log,
+      claudeBinary: opts.cfg.runner?.claude_code?.binary,
       ensemble, isRelease: release, sensitivePaths: opts.repo?.sensitive_paths,
       deadlineMs: opts.finderBudget?.deadlineMs, costCeilingUsd: opts.finderBudget?.costCeilingUsd,
     }));

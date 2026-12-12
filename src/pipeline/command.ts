@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { loadGlobalConfig, loadRepos } from "../lib/config.ts";
 import { renderShadow } from "../post/render.ts";
 import { validateRun } from "../post/validate.ts";
+import { decisionsKey } from "../route/clients.ts";
 import { runV2Pipeline } from "./index.ts";
 
 const USAGE =
@@ -52,13 +53,17 @@ export async function pipelineCommand(args: string[]): Promise<number> {
     console.error(USAGE);
     return 2;
   }
+  const cfg = await loadGlobalConfig();
+  if (cfg.stages && (cfg.stages.route.model === "openai" || (!flags.has("finders-from") && cfg.stages.triage?.enabled !== false)) && !decisionsKey(process.env)) {
+    console.error("Set OPENAI_API_KEY before running a pipeline that uses OpenAI Decisions.");
+    return 1;
+  }
   const outDir = abs(out);
   const headDir = abs(head);
   await mkdir(outDir, { recursive: true });
   const tree = join(outDir, "tree");
   if (!existsSync(tree)) await symlink(headDir, tree);
 
-  const cfg = await loadGlobalConfig();
   const repos = await loadRepos(cfg.root);
   const repoName = flags.get("repo") ?? "acme/example-service";
   const repo = repos.get(repoName);

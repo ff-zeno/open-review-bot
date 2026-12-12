@@ -228,13 +228,17 @@ export function createJevClient(opts: {
   };
 }
 
+export function decisionsKey(env: Record<string, string | undefined>): string | undefined {
+  return env.OPENAI_API_KEY?.trim() || env.OPENAI_DECISIONS_API_KEY?.trim() || env.FLUX_REVIEW_OPENAI_DECISIONS_API_KEY?.trim();
+}
+
 export function createOpenAIClient(opts: {
   apiKey?: string;
   fetch?: RouteFetch;
   env?: Record<string, string | undefined>;
 }): DecisionClient {
   const env = opts.env ?? process.env;
-  const apiKey = opts.apiKey ?? env.OPENAI_API_KEY ?? env.OPENAI_DECISIONS_API_KEY ?? env.FLUX_REVIEW_OPENAI_DECISIONS_API_KEY;
+  const apiKey = opts.apiKey ?? decisionsKey(env);
   if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
   const fetchImpl = opts.fetch ?? fetch;
   return {

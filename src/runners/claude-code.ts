@@ -2,7 +2,11 @@
  * Claude Code CLI runner (`claude -p --output-format stream-json`).
  * Works with a Claude Pro/Max subscription (`claude login`) or `ANTHROPIC_API_KEY`.
  */
-import { dirname, relative } from "node:path";
+import { mkdtemp, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import type { LlmRequest, LlmResult } from "../llm/client.ts";
+import { llmModel, priceUsage } from "../llm/models.ts";
 import { terminalProviderError } from "../lib/anthropic-billing.ts";
 import { spawnOmp } from "../lib/omp-limit.ts";
 import { stripProviderPrefix, type AgentCall, type AgentRun } from "./types.ts";
@@ -25,7 +29,7 @@ function extraAddDirs(cwd: string, files: string[]): string[] {
   return [...dirs];
 }
 
-export function claudeArgs(bin: string, call: Omit<AgentCall, "signal" | "bin" | "fetchFn" | "env">): string[] {
+function baseArgs(bin: string, call: Pick<AgentCall, "model" | "thinking">, tools: readonly string[]): string[] {
   const model = stripProviderPrefix(call.model);
   const args = [
     bin,
@@ -37,14 +41,19 @@ export function claudeArgs(bin: string, call: Omit<AgentCall, "signal" | "bin" |
     "--disable-slash-commands",
     "--strict-mcp-config",
     "--mcp-config", '{"mcpServers":{}}',
-    "--tools", CLAUDE_TOOLS.join(","),
-    "--allowedTools", CLAUDE_TOOLS.join(","),
+    "--tools", tools.join(","),
+    ...(tools.length ? ["--allowedTools", tools.join(",")] : []),
     "--permission-mode", "dontAsk",
     "--model", model,
   ];
   if (call.thinking && call.thinking !== "off") {
     args.push("--effort", call.thinking);
   }
+  return args;
+}
+
+export function claudeArgs(bin: string, call: Omit<AgentCall, "signal" | "bin" | "fetchFn" | "env">): string[] {
+  const args = baseArgs(bin, call, CLAUDE_TOOLS);
   for (const dir of extraAddDirs(call.cwd, call.files)) {
     args.push("--add-dir", dir);
   }
@@ -53,7 +62,10 @@ export function claudeArgs(bin: string, call: Omit<AgentCall, "signal" | "bin" |
   return args;
 }
 
-export function parseClaudeStreamJson(stdout: string): Pick<AgentRun, "text" | "turns" | "usage" | "provider_model"> {
+function readClaudeStream(stdout: string) {
+  let provider = "unknown";
+  let completed = false;
+  const models = new Set<string>();
   let text = "";
   let turns = 0;
   let provider_model: string | undefined;
@@ -68,13 +80,20 @@ export function parseClaudeStreamJson(stdout: string): Pick<AgentRun, "text" | "
     } catch {
       continue;
     }
-    if (ev.type === "assistant") {
+    if (ev.type === "system" && ev.subtype === "init") {
+      if (ev.apiKeySource === "none") provider = "claude-code";
+      if (ev.apiKeySource === "ANTHROPIC_API_KEY") provider = "anthropic";
+      if (typeof ev.model === "string") models.add(ev.model);
+    } else if (ev.type === "assistant") {
       turns++;
       const msg = ev.message as {
         model?: unknown;
         content?: Array<{ type?: unknown; text?: unknown }>;
       } | undefined;
-      if (typeof msg?.model === "string") provider_model = `anthropic/${msg.model}`;
+      if (typeof msg?.model === "string") {
+        models.add(msg.model);
+        provider_model = `anthropic/${msg.model}`;
+      }
       if (Array.isArray(msg?.content)) {
         const chunk = msg.content
           .filter(c => c?.type === "text" && typeof c.text === "string")
@@ -83,6 +102,10 @@ export function parseClaudeStreamJson(stdout: string): Pick<AgentRun, "text" | "
         if (chunk) text = chunk;
       }
     } else if (ev.type === "result") {
+      completed = ev.is_error !== true && (ev.subtype == null || ev.subtype === "success");
+      if (ev.modelUsage && typeof ev.modelUsage === "object") {
+        for (const id of Object.keys(ev.modelUsage)) models.add(id);
+      }
       if (typeof ev.result === "string" && ev.result.length > 0) text = ev.result;
       if (typeof ev.num_turns === "number" && ev.num_turns > turns) turns = ev.num_turns;
       if (typeof ev.total_cost_usd === "number" && Number.isFinite(ev.total_cost_usd)) {
@@ -102,7 +125,46 @@ export function parseClaudeStreamJson(stdout: string): Pick<AgentRun, "text" | "
       }
     }
   }
+  return { text, turns, usage, provider_model, provider, completed, models };
+}
+
+export function parseClaudeStreamJson(stdout: string): Pick<AgentRun, "text" | "turns" | "usage" | "provider_model"> {
+  const { text, turns, usage, provider_model } = readClaudeStream(stdout);
   return { text, turns, usage, provider_model };
+}
+
+/** A finder receives only its packet, never the agent stages' access to the checkout. */
+export async function callClaudeFinder(req: LlmRequest, binary: string): Promise<LlmResult> {
+  const startedAt = Date.now();
+  const spec = llmModel(req.model);
+  const cwd = await mkdtemp(join(tmpdir(), "orb-packet-"));
+  try {
+    // Packets can exceed the OS argument limit. Keep them out of the process listing too.
+    const proc = await spawnOmp(baseArgs(binary, req, []), {
+      cwd, signal: req.signal, timeoutSec: req.timeoutMs / 1000,
+      env: { ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, REFUSELESS_API_KEY: undefined },
+      stdin: [req.prompt.system, req.prompt.packet, req.prompt.suffix].join("\n\n"),
+    }).catch(() => null);
+    const parsed = readClaudeStream(proc?.stdout ?? "");
+    const { cost, ...tokens } = parsed.usage;
+    const usage = priceUsage(spec, tokens);
+    if (cost > 0) usage.cost.total = cost;
+    const sameModel = parsed.models.size === 1 && parsed.models.has(spec.apiModel);
+    const errorMessage = !proc ? "Could not start Claude Code for the finder"
+      : parsed.provider !== "claude-code" ? "Claude Code did not confirm a subscription login"
+      : !sameModel ? `Claude Code did not confirm ${spec.apiModel}`
+      : proc.code !== 0 || !parsed.completed || !parsed.text.trim() ? "Claude Code did not complete the finder"
+      : undefined;
+    const aborted = req.signal?.aborted || proc?.timedOut;
+    return {
+      provider: parsed.provider, model: parsed.provider_model?.slice("anthropic/".length) ?? spec.apiModel,
+      text: errorMessage || aborted ? "" : parsed.text,
+      stopReason: aborted ? "aborted" : errorMessage ? "error" : "stop", errorMessage,
+      timedOut: proc?.timedOut ?? false, stalled: false, usage, startedAt, completedAt: Date.now(),
+    };
+  } finally {
+    await rmdir(cwd).catch(() => {});
+  }
 }
 
 export async function runClaudeCode(call: AgentCall, bin = "claude", useApiKey = false): Promise<AgentRun> {

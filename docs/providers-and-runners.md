@@ -1,6 +1,6 @@
 # Providers and Agent Runners
 
-`open-review-bot` separates **finder models** (direct HTTP API calls over redacted review packets) from **agent runners** (read-only tool-using agents for `verify`, `merge`, and `orchestrate`).
+Finders inspect redacted review packets. The verification, merge and final review agents can also read files in the checkout.
 
 ## 1. Agent Runners (`verify`, `merge`, `orchestrate`)
 
@@ -23,7 +23,7 @@ runner:
     max_turns: 12
 ```
 
-No stage has a fallback by default: when the configured model fails, the stage degrades (for example, merge keeps the finders' own grouping) instead of calling another provider. To add fallbacks, list models you have access to, and override `runner:` per stage or per fallback entry if needed:
+These three agent stages have no fallback by default. For example, if merge fails, the review keeps the finders' own grouping. To add fallbacks, list models you have access to and override `runner:` per stage or fallback entry:
 
 ```yaml
 stages:
@@ -32,7 +32,6 @@ stages:
     thinking: medium
     runner: claude-code
     fallbacks:
-      - { model: xai/grok-4.6, thinking: high, runner: direct-api }
       - { model: openai/gpt-6.1-sol, thinking: medium, runner: codex }
   orchestrate:
     model: anthropic/claude-opus-5-5
@@ -48,9 +47,19 @@ stages:
 - **`omp`**: Runs `omp --profile <profile> -p --mode json --no-session --tools=read,grep,find,ast_grep,lsp` (profile defaults to `open-review-bot`). That profile is isolated and has its own auth, so set it up once: run `omp --profile open-review-bot` interactively, then sign in and configure providers there.
 - **`codex`**: Runs `codex exec --json --ephemeral --sandbox read-only -C <cwd> -m <model>`.
 - **`antigravity`**: Runs `agy --print --output-format stream-json --mode plan --sandbox --disable-slash-commands --model <model>`.
-- **`direct-api`**: Calls any provider registered in `src/llm/models.ts` or overridden in `config/models.local.yml` / `config/models.yml` (including **xAI Grok**, **Anthropic**, **OpenAI**, **OpenRouter**, **Refuseless**) with a built-in read-only tool loop (`read_file`, `grep_files`, `glob_files`) strictly jailed to the review worktree.
+- **`direct-api`**: Calls a provider registered in `src/llm/models.ts` or configured in `config/models.local.yml` or `config/models.yml`. The read-only tool loop restricts file access to the review worktree.
 
 ## 2. Finder Providers & Models (`config/models.local.yml` / `config/models.yml`)
+
+### Finder billing and cache reuse
+
+The example starts every finder pass on the API. Haiku covers the extra lanes, limited to correctness and security on large reviews. Opus checks critical clusters in up to four packets. Compact reviews use only the main finders.
+
+With `stages.finders.claude_code_on_credit_exhaustion: true`, an explicit insufficient-credit response from Anthropic lets Haiku 5.5 or Opus 5.5 retry once through your signed-in Claude Code CLI. The retry receives the same redacted packet without file tools. The next pass starts on the API again. Missing keys, rate limits and network errors do not trigger a switch. The bot cannot tell promotional credits from paid balance or prevent auto-recharge.
+
+Set `stages.finders.claude_code_on_credit_exhaustion: false` to keep finders on the API. Older configs that omit the setting also stay on the API. For API-only operation, also set `runner.claude_code.use_api_key: true` for verification, merge and final review.
+
+The first real finder request warms the cache for lanes with the same model, effort and packet. Anthropic marks the shared prefix for caching. Refuseless receives a shared cache key. There is no extra warm-up call. Cache hits depend on the provider and do not transfer from an API request to a Claude Code session.
 
 Built-in model definitions live in `src/llm/models.ts`. To swap providers or add/override models without editing tracked files, copy `config/models.example.yml` to `config/models.local.yml` (or `config/models.yml`, both gitignored).
 

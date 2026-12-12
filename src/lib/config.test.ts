@@ -254,6 +254,14 @@ test("claude code API key option accepts booleans and rejects other values", asy
   await expect(loadGlobalConfig(root)).rejects.toThrow("runner.claude_code.use_api_key must be a boolean");
 });
 
+// case: RECIPE-002
+test("older configs never opt into subscription billing and ambiguous settings are rejected", async () => {
+  const original = await loadGlobalConfig(await writeGlobal(globalYaml(STAGES_OK)));
+  expect(original.stages?.finders.claude_code_on_credit_exhaustion).toBe(false);
+  const invalid = STAGES_OK.replace("finders:", 'finders:\n    claude_code_on_credit_exhaustion: "true"');
+  await expect(loadGlobalConfig(await writeGlobal(globalYaml(invalid)))).rejects.toThrow("claude_code_on_credit_exhaustion");
+});
+
 describe("loadGlobalConfig pipeline and stages", () => {
   test("rejects removed subscription_fallbacks and triage model keys", async () => {
     const fallbacks = STAGES_OK.replace("stages:", "stages:\n  subscription_fallbacks:\n    opencode-go/deepseek-v4.1-flash: refuseless-flux/deepseek-v4.1-flash-fast");

@@ -162,7 +162,93 @@ describe("runPass", () => {
   test("Anthropic credit exhaustion fails the lane at once with a clear error", async () => {
     const { rec, reqs } = await runWith([{ text: "", stopReason: "error", status: 400, errorMessage: "400 Your credit balance is too low to access the Anthropic API." }]);
     expect(reqs).toHaveLength(1);
-    expect(rec.error).toMatch(/credits exhausted; finders do not fall back to a subscription/);
+    expect(rec.error).toContain("credit balance is too low");
+  });
+
+  // case: RECIPE-002
+  for (const model of ["claude-haiku-5-5", "claude-opus-5-5"]) {
+    test(`${model} retries only confirmed depletion, records two bills separately and reuses the answer`, async () => {
+      const dir = await mkdtemp(join(tmpdir(), "finder-billing-"));
+      tmpDirs.push(dir);
+      await Bun.write(join(dir, "correctness.md"), "Find correctness bugs");
+      const calls: string[] = [];
+      const opts = {
+        spec: { ...spec, model: `anthropic/${model}` }, packet, pass, promptDir: dir,
+        workDir: join(dir, "finder-work", encodeURIComponent(`anthropic/${model}`)), idleTimeoutSec: 1,
+        call: async (req: LlmRequest) => {
+          calls.push(req.model);
+          return result({ provider: "anthropic", model, status: model.includes("opus") ? 402 : 400, stopReason: "error", text: "", errorMessage: "Your credit balance is too low" });
+        },
+        onCreditExhaustion: async (req: LlmRequest) => {
+          calls.push(`subscription:${req.model}`);
+          return result({ provider: "claude-code", model });
+        },
+      };
+      const rec = await runPass(opts);
+      expect(rec.result.findings[0]?.file).toBe("a.go");
+      expect(rec.usage?.cost?.total).toBe(0.01);
+      expect((await runPass(opts)).skipped).toBe(true);
+      expect(calls).toEqual([`anthropic/${model}`, `subscription:anthropic/${model}`]);
+      const { sources } = await collectRunCost(dir);
+      expect(sources.flatMap(s => s.provider_usage ?? []).map(d => [d.provider, d.cost_usd, d.subscription_cost_usd]).sort())
+        .toEqual([["anthropic", 0.01, 0], ["claude-code", 0, 0.01]]);
+    });
+  }
+
+  // case: RECIPE-002
+  test("only an explicit rejection of the requested model can spend subscription quota", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "finder-auth-"));
+    tmpDirs.push(dir);
+    await Bun.write(join(dir, "correctness.md"), "Find correctness bugs");
+    const model = "claude-opus-5-5";
+    const rejected = { provider: "anthropic", model, status: 400, stopReason: "error" as const, text: "", errorMessage: "insufficient credit" };
+    for (const [i, rejection] of [
+      { ...rejected, model: "claude-sonnet-5-5" }, { ...rejected, stopReason: "stop" as const, text: good },
+      { ...rejected, errorMessage: undefined }, { ...rejected, timedOut: true },
+    ].entries()) {
+      let retries = 0;
+      await runPass({
+        spec: { ...spec, model: `anthropic/${model}` }, packet, pass, promptDir: dir, workDir: join(dir, `failed-${i}`),
+        idleTimeoutSec: 1, call: async () => result(rejection), onCreditExhaustion: async () => { retries++; return result(); },
+      });
+      expect(retries).toBe(0);
+    }
+    for (const errorMessage of ["insufficient credit", "credit depleted", "not enough credit"]) {
+      let retries = 0;
+      const rec = await runPass({
+        spec: { ...spec, model: `anthropic/${model}` }, packet, pass, promptDir: dir, workDir: join(dir, errorMessage),
+        idleTimeoutSec: 1, deadlineMs: Date.now() + 60000, call: async () => result({ ...rejected, errorMessage }),
+        onCreditExhaustion: async () => {
+          if (++retries > 1) throw new Error("subscription retry loop");
+          return result(rejected);
+        },
+      });
+      expect(rec.error).toContain("insufficient credit");
+      expect(retries).toBe(1);
+    }
+  });
+
+  // case: RECIPE-002
+  test("non-credit failures, other providers and expired budgets cannot trigger subscription work", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "finder-credit-"));
+    tmpDirs.push(dir);
+    await Bun.write(join(dir, "correctness.md"), "Find correctness bugs");
+    const model = "claude-opus-5-5";
+    for (const [status, errorMessage, provider, expired] of [
+      [402, "payment required", "anthropic", false], [401, "invalid key", "anthropic", false],
+      [429, "rate limit", "anthropic", false], [503, "unavailable", "anthropic", false],
+      [400, "insufficient credits", "other", false], [400, "insufficient credits", "anthropic", true],
+      [400, "would exceed the monthly credit limit", "anthropic", false], [403, "insufficient credits", "anthropic", false],
+      [400, "warning: low credits", "anthropic", false], [undefined, "network error", "anthropic", false],
+    ] as const) {
+      const rec = await runPass({
+        spec: { ...spec, model: `${provider}/${model}` }, packet, pass, promptDir: dir,
+        workDir: join(dir, errorMessage, provider), idleTimeoutSec: 1, deadlineMs: expired ? 0 : undefined,
+        sleep: async () => {}, call: async () => result({ provider, model, status, errorMessage, stopReason: "error", text: "" }),
+        onCreditExhaustion: async () => { throw new Error("unexpected subscription call"); },
+      });
+      expect(rec.error).toContain(errorMessage);
+    }
   });
 
   test("output cap with no answer fails without retry and keeps its wording; a parseable capped answer is kept", async () => {

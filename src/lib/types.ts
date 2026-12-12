@@ -52,6 +52,7 @@ export interface StageRouting {
     models: StageModelPick[];
     /** Extra finder models on every lane (Haiku). */
     extra_models: StageModelPick[];
+    claude_code_on_credit_exhaustion?: boolean;
     frontier: { model: string; thinking: Thinking | null; fallbacks: StageModelPick[] } | null;
     /** Finder passes run in parallel, bounded by this (1..16, default 8). */
     concurrency: number;

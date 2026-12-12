@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { callClaudeFinder } from "./claude-code.ts";
 import {
   agentArgs,
   antigravityArgs,
@@ -326,6 +327,34 @@ describe("direct-api runner (Grok / OpenAI-compatible + read-only tool loop)", (
 });
 
 describe("CLI runner env forwarding, codex stdin, and empty-output errors", () => {
+  // case: RECIPE-002
+  test("a finder rejects metered, incomplete or wrong-model CLI answers without losing usage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orb-finder-rejection-"));
+    try {
+      const req = {
+        model: "anthropic/claude-opus-5-5", thinking: "medium", cacheKey: "packet", timeoutMs: 5000,
+        prompt: { system: "Find bugs", packet: "A".repeat(150000), suffix: "Return JSON" },
+      };
+      for (const [apiKeySource, model, subtype, expected] of [
+        ["ANTHROPIC_API_KEY", "claude-opus-5-5", "success", "anthropic"],
+        ["none", "claude-haiku-5-5", "success", "claude-code"],
+        ["none", "claude-opus-5-5", "error_during_execution", "claude-code"],
+      ] as const) {
+        const bin = join(dir, `${apiKeySource}-${model}`);
+        writeFileSync(bin, `#!/usr/bin/env bun
+if ((await Bun.stdin.text()).length < 150000) process.exit(1);
+console.log(JSON.stringify(${JSON.stringify({ type: "system", subtype: "init", apiKeySource, model })}));
+console.log(JSON.stringify(${JSON.stringify({ type: "result", subtype, result: '{"findings":[]}', total_cost_usd: 0.2, usage: { input_tokens: 75 } })}));
+`);
+        chmodSync(bin, 0o700);
+        const answer = await callClaudeFinder(req, bin);
+        expect(answer).toMatchObject({ stopReason: "error", text: "", provider: expected, usage: { input: 75, cost: { total: 0.2 } } });
+      }
+    } finally {
+      await Bun.$`trash -- ${dir}`.quiet();
+    }
+  });
+
   test("Claude receives the Anthropic key only when API billing is enabled", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orb-claude-env-"));
     try {

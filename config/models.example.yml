@@ -1,5 +1,5 @@
 # Direct-API provider & model registry.
-# Built-in defaults already include Refuseless (DeepSeek + GLM), Anthropic, xAI (Grok), and OpenAI.
+# Built-in defaults already include Refuseless (DeepSeek + GLM), Anthropic, and OpenAI.
 # Copy to `config/models.local.yml` (gitignored) — or edit `config/models.yml` — to swap providers
 # (e.g., move DeepSeek/GLM from Refuseless to OpenRouter, DeepInfra, or a self-hosted endpoint).
 #
@@ -48,18 +48,6 @@ providers:
         max_output: 64000
         request_max_tokens: 64000
         efforts: [low, medium, high, xhigh, max]
-
-  xai:
-    api: openai
-    base_url: https://api.x.ai/v1
-    key_env: XAI_API_KEY
-    models:
-      grok-4.6:
-        price: { input: 3.0, cacheWrite5m: 0, cacheRead: 0.75, output: 15.0 }
-        context_window: 256000
-        max_output: 64000
-        request_max_tokens: 64000
-        efforts: [low, medium, high]
 
   # Example: swap DeepSeek or GLM to OpenRouter
   # openrouter:

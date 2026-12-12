@@ -1,0 +1,241 @@
+{
+  "area": "recipe",
+  "machines": {
+    "review-setup": {
+      "states": [
+        {
+          "id": "needs-decisions",
+          "label": "Triage and routing not decided"
+        },
+        {
+          "id": "decisions-set",
+          "label": "OpenAI Decisions set for triage and routing"
+        },
+        {
+          "id": "review-started",
+          "label": "Reviewing"
+        }
+      ],
+      "transitions": [
+        {
+          "from": "needs-decisions",
+          "to": "decisions-set",
+          "event": "set-openai-decisions",
+          "label": "Set OpenAI Decisions on triage and routing"
+        },
+        {
+          "from": "decisions-set",
+          "to": "review-started",
+          "event": "start-review",
+          "label": "Start review after decisions are in place"
+        }
+      ]
+    },
+    "critical-finder": {
+      "states": [
+        {
+          "id": "api-credits",
+          "label": "Opus 5.5 on API credits"
+        },
+        {
+          "id": "credits-depleted",
+          "label": "API credits depleted"
+        },
+        {
+          "id": "subscription-same-model",
+          "label": "Same Claude model on Claude Code subscription"
+        }
+      ],
+      "transitions": [
+        {
+          "from": "api-credits",
+          "to": "credits-depleted",
+          "event": "credits-exhaust",
+          "label": "API credits actually run out"
+        },
+        {
+          "from": "credits-depleted",
+          "to": "subscription-same-model",
+          "event": "switch-subscription",
+          "label": "Switch the same Claude model onto the subscription"
+        }
+      ]
+    },
+    "packet-cache": {
+      "states": [
+        {
+          "id": "cold",
+          "label": "Packet not in hot cache"
+        },
+        {
+          "id": "hot",
+          "label": "Packet kept hot for later stages"
+        }
+      ],
+      "transitions": [
+        {
+          "from": "cold",
+          "to": "hot",
+          "event": "precache",
+          "label": "Warm and keep the shared packet"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "RECIPE-001",
+      "title": "OpenAI Decisions sit on triage and routing before review, and critical work uses Opus 5.5 on API credits",
+      "tier": "medium",
+      "given": "A new review has not started. Flux-matching defaults apply: OpenAI Decisions for triage and routing, and Opus 5.5 as the critical-risk finder on API credits.",
+      "when": "The operator starts a review with those defaults.",
+      "then": "Triage and routing use OpenAI Decisions and must be set before reviewing begins. The critical-risk finder runs Opus 5.5 on API credits, not on the Claude Code subscription.",
+      "why": "Reviewing without those decisions, or sending critical-risk finding down the wrong path, would mismatch Flux and mix billing.",
+      "source": "Operator: defaults matching Flux — OpenAI Decisions at triage and routing, clearly required before reviewing; critical-risk finder Opus 5.5 via API credits first.",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "sequence",
+        "actors": [
+          {
+            "id": "operator",
+            "label": "Operator"
+          },
+          {
+            "id": "setup",
+            "label": "Recipe defaults"
+          },
+          {
+            "id": "finder",
+            "label": "Critical-risk finder"
+          }
+        ],
+        "setup": [
+          {
+            "actor": "setup",
+            "text": "OpenAI Decisions are the defaults for triage and routing."
+          },
+          {
+            "actor": "finder",
+            "text": "Opus 5.5 on API credits is the default for critical-risk finding."
+          }
+        ],
+        "steps": [
+          {
+            "from": "operator",
+            "to": "setup",
+            "text": "Start a review.",
+            "kind": "action"
+          },
+          {
+            "from": "setup",
+            "to": "operator",
+            "text": "Triage and routing already use OpenAI Decisions; reviewing does not start until those are in place.",
+            "kind": "return"
+          },
+          {
+            "from": "setup",
+            "to": "finder",
+            "text": "Send critical-risk finding to Opus 5.5 on API credits.",
+            "kind": "call"
+          }
+        ],
+        "asserts": [
+          {
+            "text": "Triage and routing use OpenAI Decisions.",
+            "polarity": "must"
+          },
+          {
+            "text": "Reviewing starts only after those decisions are in place.",
+            "polarity": "must"
+          },
+          {
+            "text": "The critical-risk finder uses Opus 5.5 on API credits.",
+            "polarity": "must"
+          },
+          {
+            "text": "The critical-risk finder does not start on the Claude Code subscription while API credits remain.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RECIPE-002",
+      "title": "Haiku and critical-risk Opus switch to the same model on subscription only when API credits run out",
+      "tier": "medium",
+      "given": "A Haiku or Opus finder starts on Anthropic API credits with subscription rollover enabled.",
+      "when": "Anthropic rejects the request because the credit balance is insufficient.",
+      "then": "The finder retries once on the same model through Claude Code. Subscription value stays separate from API spend. Rate limits, network failures and low-balance warnings do not trigger a switch.",
+      "why": "Switching too early or mixing the two bills would hide cost and break the Flux-matching credit-first rule.",
+      "source": "Operator: switch to the same Claude model via Claude Code subscription only on actual depleted credits; human-visible correct separate billing.",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "state",
+        "machine": "critical-finder",
+        "at": "api-credits",
+        "event": "credits-exhaust",
+        "expect_state": "credits-depleted",
+        "asserts": [
+          {
+            "text": "The finder stays on API credits until those credits are actually depleted.",
+            "polarity": "must"
+          },
+          {
+            "text": "After depletion, the same Claude model continues on the Claude Code subscription.",
+            "polarity": "must"
+          },
+          {
+            "text": "People see API credit spend and subscription spend as separate, correct bills.",
+            "polarity": "must"
+          },
+          {
+            "text": "The finder does not switch while API credits remain.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RECIPE-003",
+      "title": "Finder lanes reuse a warm packet. Verification, merge and final review use the subscription.",
+      "tier": "medium",
+      "given": "Two finder lanes share a model, effort and packet.",
+      "when": "The first lane starts and the second needs the same packet.",
+      "then": "The first real request warms the prefix for the second. Verification, merge and final review use Claude Code and their subscription value stays separate from API spend.",
+      "why": "Charging for a separate warm-up or mixing subscription usage with cash spend would distort review costs.",
+      "source": "Operator: preserve finder caching and the subscription default for the agent stages.",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "state",
+        "machine": "packet-cache",
+        "at": "cold",
+        "event": "precache",
+        "expect_state": "hot",
+        "asserts": [
+          {
+            "text": "The shared review packet stays hot for later stages.",
+            "polarity": "must"
+          },
+          {
+            "text": "Verification, merge, and final review use the Claude Code subscription.",
+            "polarity": "must"
+          },
+          {
+            "text": "People see that subscription work billed apart from API credit finder work.",
+            "polarity": "must"
+          },
+          {
+            "text": "A separate paid request warms the packet.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    }
+  ]
+}

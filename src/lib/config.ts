@@ -510,7 +510,10 @@ function validateStages(file: string, raw: unknown): StageRouting {
     "models", "extra_models", "frontier", "timeout_s", "idle_timeout_s", "concurrency", "max_output_tokens",
     "provider_concurrency", "timeout_overrides", "large_packet_threshold", "frontier_packet_cap",
     "deepseek_token_budget", "relmap_fraction", "prepare_timeout_min", "cost_ceiling_usd", "non_service_dirs",
+    "claude_code_on_credit_exhaustion",
   ]);
+  const rollover = findersObj.claude_code_on_credit_exhaustion;
+  if (rollover !== undefined && typeof rollover !== "boolean") fail(file, "stages.finders.claude_code_on_credit_exhaustion must be boolean");
   if (!Array.isArray(findersObj.models) || findersObj.models.length === 0) {
     fail(file, "stages.finders.models must be a non-empty list");
   }
@@ -536,6 +539,7 @@ function validateStages(file: string, raw: unknown): StageRouting {
     finders: {
       models: findersObj.models.map((row, i) => parseStagePick(file, `stages.finders.models[${i}]`, row)),
       extra_models: parseExtraModels(file, findersObj.extra_models),
+      claude_code_on_credit_exhaustion: rollover === true,
       frontier,
       timeout_s: parseBoundedInt(file, "stages.finders.timeout_s", findersObj.timeout_s, 30, 3600, 600),
       idle_timeout_s: parseBoundedInt(file, "stages.finders.idle_timeout_s", findersObj.idle_timeout_s, 30, 3600, 90),

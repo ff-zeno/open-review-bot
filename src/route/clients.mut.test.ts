@@ -139,7 +139,7 @@ test("decision clients prefer standard env vars and fall back to legacy names", 
   expect(() => createJevClient({ env: {} })).toThrow("JEV_API_KEY is not set");
 
   await createOpenAIClient({ env: { OPENAI_API_KEY: "oa-1", OPENAI_DECISIONS_API_KEY: "oad-1", FLUX_REVIEW_OPENAI_DECISIONS_API_KEY: "fro-1" }, fetch: capture }).decide(input);
-  await createOpenAIClient({ env: { OPENAI_DECISIONS_API_KEY: "oad-2", FLUX_REVIEW_OPENAI_DECISIONS_API_KEY: "fro-2" }, fetch: capture }).decide(input);
+  await createOpenAIClient({ env: { OPENAI_API_KEY: "  ", OPENAI_DECISIONS_API_KEY: "oad-2", FLUX_REVIEW_OPENAI_DECISIONS_API_KEY: "fro-2" }, fetch: capture }).decide(input);
   await createOpenAIClient({ env: { FLUX_REVIEW_OPENAI_DECISIONS_API_KEY: "fro-3" }, fetch: capture }).decide(input);
   expect(() => createOpenAIClient({ env: {} })).toThrow("OPENAI_API_KEY is not set");
 

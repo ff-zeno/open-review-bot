@@ -68,13 +68,12 @@ retention:
 pipeline: v2
 
 # Stage routing table.
-# Finder models use direct HTTP APIs (defined in config/models.yml).
+# Finders start on direct HTTP APIs. Only an explicit credit rejection can switch a Claude finder.
 # Verify, merge, and orchestrate use the configured `runner` (default: claude-code on your Claude subscription).
 stages:
   triage:
-    # Triage is OFF by default: it scores PR risk with an OpenAI model and requires an OpenAI API key
-    # (set OPENAI_API_KEY in .env). Set enabled: true only after configuring that key.
-    enabled: false
+    # OpenAI Decisions requires OPENAI_API_KEY. To opt out, disable triage and set stages.route.model: rules.
+    enabled: true
     compact_max_files: 10
     compact_max_lines: 300
     full_min_files: 40
@@ -88,11 +87,14 @@ stages:
       full_min_lines: 1500
       lane_threshold: 0.2
   route:
-    model: rules
+    model: openai
     thinking: null
     fallbacks: []
   finders:
     max_output_tokens: 49152
+    # Retry Haiku and Opus once on the same model via signed-in Claude Code if API credits run out.
+    # Set false for API-only finders. Omitted in older configurations means false.
+    claude_code_on_credit_exhaustion: true
     # Default cheap finders: DeepSeek + GLM on Refuseless (swap to OpenRouter/DeepInfra/etc. in config/models.yml)
     models:
       - { model: refuseless/deepseek-v4.1-flash-fast, thinking: low }
@@ -108,9 +110,9 @@ stages:
     idle_timeout_s: 90
     concurrency: 3
     provider_concurrency:
-      refuseless/deepseek-v4.1-flash-fast: 4
-      refuseless/glm-5.3-flash-abliterated: 4
-      anthropic: 8
+      refuseless/deepseek-v4.1-flash-fast: 6
+      refuseless/glm-5.3-flash-abliterated: 6
+      anthropic: 16
     large_packet_threshold: 8
     frontier_packet_cap: 4
     deepseek_token_budget: 25000

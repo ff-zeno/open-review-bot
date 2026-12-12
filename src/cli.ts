@@ -9,6 +9,7 @@ import { GitHubClient } from "./github/client.ts";
 import { pollOnce, runPoller } from "./intake/poller.ts";
 import { runJanitor } from "./janitor/index.ts";
 import { loadGlobalConfig, loadRepos, runDir } from "./lib/config.ts";
+import { decisionsKey } from "./route/clients.ts";
 import { compressCommand } from "./compress/command.ts";
 import { consolidateCommand } from "./consolidate/command.ts";
 import { relmapCommand } from "./context/command.ts";
@@ -78,6 +79,18 @@ const STAGES: Record<string, (args: string[]) => Promise<number>> = {
   orchestrate: orchestrateCommand,
   triage: triageCommand,
 };
+
+export function missingOpenAIDecisionsKey(opts: {
+  command: string;
+  stages: { triage?: { enabled: boolean }; route: { model: string } };
+  env?: Record<string, string | undefined>;
+}): string | null {
+  if (!["daemon", "poll", "enqueue"].includes(opts.command)) return null;
+  const triageOn = opts.stages.triage?.enabled !== false;
+  if (!triageOn && opts.stages.route.model !== "openai") return null;
+  if (decisionsKey(opts.env ?? process.env)) return null;
+  return "OpenAI Decisions requires OPENAI_API_KEY (or OPENAI_DECISIONS_API_KEY or FLUX_REVIEW_OPENAI_DECISIONS_API_KEY). To run without it, set stages.triage.enabled: false and stages.route.model: rules.";
+}
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...args] = argv;
@@ -210,6 +223,14 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (cfg.stages) {
+    const keyErr = missingOpenAIDecisionsKey({ command: cmd, stages: cfg.stages, env: process.env });
+    if (keyErr) {
+      console.error(keyErr);
+      return 1;
+    }
+  }
+
   // Commands below talk to GitHub through the App.
   const gh = new GitHubClient({ cfg });
   const queue = new QueueStore(cfg.state_db, cfg.concurrency);
@@ -308,4 +329,4 @@ function usageError(msg: string): number {
   return 2;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

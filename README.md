@@ -2,15 +2,15 @@
 
 Multi-model, self-hosted AI code review bot for GitHub pull requests and pre-PR branches.
 
-`open-review-bot` runs a multi-stage review cascade: deterministic lane routing and static analysis, parallel finder models over secret-redacted code packets, read-only tool-assisted verification against the checked-out head tree, deduplication, and a final editorial pass that renders locally (`shadow` mode) or posts concise, evidence-backed PR reviews (`live` mode).
+`open-review-bot` selects review lanes, runs static checks and sends redacted code packets to several models in parallel. A read-only agent verifies findings against the checked-out code, merges duplicates and writes the review. Shadow mode renders it locally. Live mode posts it to GitHub.
 
 Licensed under the [Elastic License 2.0 (ELv2)](LICENSE): free to use, modify, and self-host for personal or internal team use, without offering it as a hosted or managed commercial service.
 
 ## Architecture
 
 1. **Prepare & Redact**: Clones/updates a bare git mirror, checks out a detached head worktree, scans packets with `gitleaks` (redacting any hits before egress), and strips denied files.
-2. **Route & Static Analysis**: Deterministic pack rules (`packs/go`, `packs/react-ts`) cluster changed files into review lanes (`correctness`, `security`, `runtime`, `contracts`, `sql-data`, `deploy`, `hygiene`, `tests`, `other-code`, `docs-kb`) and run optional static tools (`opengrep`, `deadcode`).
-3. **Finders (Direct HTTP API)**: Parallel fast models scan each lane packet. Defaults use DeepSeek + GLM on Refuseless with optional Anthropic Haiku/Opus; providers and models are configured in `config/models.local.yml` or `config/models.yml`.
+2. **Triage, routing and static analysis**: OpenAI Decisions estimates review scope. Pack rules and Decisions select lanes and identify critical changes. Optional tools such as Opengrep and deadcode run on your machine without model calls.
+3. **Finders**: DeepSeek, GLM and Haiku inspect selected packets. Opus checks critical changes.
 4. **Verify, Merge & Editorial (Pluggable Agent Runners)**: A read-only coding agent verifies candidate findings directly against the head tree, merges duplicates, and performs the final editorial pass.
 
 ### Supported Agent Runners
@@ -21,11 +21,26 @@ Licensed under the [Elastic License 2.0 (ELv2)](LICENSE): free to use, modify, a
 | **OMP (Oh My Pi)** | `omp` | `omp` CLI (`-p --mode json`) | Read-only `--tools=read,grep,find,ast_grep,lsp` with configured profile |
 | **Codex CLI** | `codex` | `codex` CLI (`exec --json --sandbox read-only`) | Sandboxed read-only OpenAI/Codex runs |
 | **Antigravity CLI** | `antigravity` | `agy` CLI (`--print --mode plan --sandbox`) | Read-only plan mode in sandbox |
-| **Direct API** | `direct-api` | `XAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc. | Built-in read-only tool loop (`read_file`, `grep_files`, `glob_files`) jailed to the review worktree |
+| **Direct API** | `direct-api` | Provider API key | Built-in read-only tool loop (`read_file`, `grep_files`, `glob_files`) jailed to the review worktree |
 
 Set `runner.default` globally in `config/open-review-bot.yml`, or override `runner:` on any stage (`merge`, `verify`, `orchestrate`) or fallback entry. See [docs/providers-and-runners.md](docs/providers-and-runners.md).
 
-Claude Code uses your subscription by default, even when `ANTHROPIC_API_KEY` is set for finder models. Set `runner.claude_code.use_api_key: true` to bill Claude Code calls to the API instead. Usage reports show the API-rate equivalent of subscription calls separately from API spend.
+### What the default template needs
+
+Install your own GitHub App on the repositories you want to review. Supply its ID and private key, the three API keys below, and a Claude Code login for the OS user running the bot.
+
+| Step | Provider and model | How you pay |
+|---|---|---|
+| Triage and routing | OpenAI Decisions | `OPENAI_API_KEY` |
+| Main finders | DeepSeek and GLM via Refuseless | `REFUSELESS_API_KEY` |
+| Additional finder | Claude Haiku 5.5 | `ANTHROPIC_API_KEY` first |
+| Critical-risk finder | Claude Opus 5.5 | `ANTHROPIC_API_KEY` first |
+| Verification and merge | Claude Sonnet 5.5 | Claude Code subscription |
+| Final review | Claude Opus 5.5 | Claude Code subscription |
+
+If Anthropic rejects a Haiku or Opus finder request for insufficient credits, the bot retries that request once through Claude Code on the same model. It does not check your balance or stop automatic top-ups. Rate limits and invalid keys do not trigger the switch.
+
+Usage reports separate estimated API spend from the API-rate value of subscription calls. That value is not a second bill. See [billing and cache settings](docs/providers-and-runners.md#finder-billing-and-cache-reuse) for API-only operation.
 
 ### Security & Runner Isolation
 
@@ -39,7 +54,7 @@ Claude Code uses your subscription by default, even when `ANTHROPIC_API_KEY` is 
 - Node.js 26 and [pnpm](https://pnpm.io) 12.23.0 for installation
 - `git`
 - `gitleaks` (required for egress secret redaction during packet preparation)
-- At least one agent runner (`claude`, `omp`, `codex`, `agy`) or API key for `direct-api` + finder models. The `omp` runner uses an isolated OMP profile named `open-review-bot` with its own auth: run `omp --profile open-review-bot` once and sign in / configure providers there before the first review.
+- For the default template, install Claude Code and sign in with your subscription as the daemon user. For other runners, see [provider setup](docs/providers-and-runners.md).
 - `go` on `PATH` for repos with `pack: go` (builds the helper that produces related-code context; without it, reviews continue but without that context)
 - For optional Go static checks on Linux x86-64 or ARM64, run `./scripts/install-tools.sh` with Go installed. It installs pinned `opengrep` and `deadcode` binaries in `work/tools/bin` under the bot checkout, even if you change `work_dir`. The Go pack uses `rules/example` unless you set `static.rule_pack`. Check the daemon log for `static:` errors. A missing tool skips that check, not the whole review.
 
@@ -85,6 +100,7 @@ pnpm install --frozen-lockfile
 
    ```dotenv
    GITHUB_APP_ID=123456
+   OPENAI_API_KEY=...
    REFUSELESS_API_KEY=...
    ANTHROPIC_API_KEY=...
    ```
@@ -101,8 +117,8 @@ cp config/models.example.yml config/models.local.yml
 ```
 
 1. Edit `config/repos.yml` to list your `owner/repo` entries, `clone_url`, `base_branches`, and `pack` (`go` or `react-ts`).
-2. Keep `mode: shadow` in `config/open-review-bot.yml` while testing. Note that `stages.triage.enabled` defaults to `false` in `config/open-review-bot.example.yml` (set it to `true` if you want adaptive PR triage sizing).
-3. Start with a trusted test PR. Shadow mode prevents GitHub posts, but still sends review inputs to the configured providers and can incur API charges. The example uses both Refuseless and Anthropic API keys. To use only Refuseless for finders, set `stages.finders.extra_models: []` and `stages.finders.frontier: null`.
+2. Keep `mode: shadow` in `config/open-review-bot.yml` while testing. Triage and routing require `OPENAI_API_KEY` by default. To skip OpenAI, set `stages.triage.enabled: false` and `stages.route.model: rules`. Rules alone do not score criticality for Opus.
+3. Start with a trusted test PR. Shadow mode prevents GitHub posts but still sends review inputs to providers and can incur charges. To use only Refuseless for finders, set `stages.finders.extra_models: []` and `stages.finders.frontier: null`.
 
    Enqueue the PR and note the job ID. Start the worker without GitHub polling:
 

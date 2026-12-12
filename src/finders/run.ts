@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { loadGlobalConfig } from "../lib/config.ts";
 import { isAnthropicCreditExhaustion, terminalProviderError } from "../lib/anthropic-billing.ts";
 import { isCreditExhaustionError } from "../lib/anthropic-credit-error.ts";
-import { callModel, type LlmCall, type LlmResult } from "../llm/client.ts";
+import { callModel, type LlmCall, type LlmRequest, type LlmResult } from "../llm/client.ts";
 import { cacheGroupKey, FINDER_PREAMBLE } from "../llm/request.ts";
 import { invocationTag } from "../metrics/run-cost.ts";
 import { parseFinderText } from "./parse.ts";
@@ -106,7 +106,11 @@ export async function replayPassFromRaw(opts: {
   if (stdout.trim().length === 0) return null;
   if (isAnthropicCreditExhaustion(stdout)) return null;
   const extracted = extractJsonl(stdout);
-  if (extracted.provider_model != null && extracted.provider_model !== opts.spec.model) return null;
+  if (opts.spec.model.startsWith("anthropic/") && extracted.provider_model === opts.spec.model.replace(/^anthropic\//, "claude-code/")) {
+    if (extracted.errorMessage || !extracted.text.trim()) return null;
+    // Subscription value belongs in the try log, never in the API budget or API cache statistics.
+    extracted.usage = null;
+  } else if (extracted.provider_model != null && extracted.provider_model !== opts.spec.model) return null;
   // Reused passes keep their original wall: the log's session start (ISO) to the last assistant message's completedAt.
   const started = Date.parse(stdout.match(/"type":"session"[^\n]*?"timestamp":"([^"]+)"/)?.[1] ?? "");
   const ended = Math.max(0, ...[...stdout.matchAll(/"completedAt":(\d{13})/g)].map(m => Number(m[1])));
@@ -194,14 +198,20 @@ function isBillingFailure(res: LlmResult): boolean {
   return res.stopReason === "error" && (res.status === 402 || isCreditExhaustionError(res.errorMessage ?? ""));
 }
 
-export type FinderPassResult = PassRecord & { usage: Usage | null; stdout: string; skipped?: boolean; cacheKey: string };
+function depletedClaudeCredits(req: LlmRequest, res: LlmResult): boolean {
+  return (req.model === "anthropic/claude-haiku-5-5" || req.model === "anthropic/claude-opus-5-5")
+    && req.model === `${res.provider}/${res.model}` && !res.timedOut && res.stopReason === "error"
+    && (res.status === 400 || res.status === 402)
+    && res.errorMessage != null && /\b(?:credit balance is too low|insufficient credits?|credits? (?:balance )?(?:exhausted|depleted)|not enough credits?)\b/i.test(res.errorMessage);
+}
+
+export type FinderPassResult = PassRecord & { usage: Usage | null; stdout: string; skipped?: boolean; subscriptionRetry?: boolean; cacheKey: string };
 
 /**
  * One finder pass through the direct API client. A failed call is retried once, each ended past `timeoutSec`, or
  * sooner when the stream is silent for `idleTimeoutSec`. A 429 (provider concurrency or rate limit, model busy) does
  * not use that retry: the pass waits (`rateLimitWaitMs`) and calls again, up to `MAX_RATE_LIMITED_CALLS` 429s and
- * never past `deadlineMs`. Anthropic credit exhaustion fails the lane at once: finders never switch to a
- * subscription. A pass that runs out of tries comes back with `error` set; callers record it as an error lane.
+ * never past `deadlineMs`. Only a confirmed credit rejection can trigger one Claude Code attempt.
  */
 export async function runPass(opts: {
   spec: FinderModel;
@@ -215,6 +225,7 @@ export async function runPass(opts: {
   signal?: AbortSignal;
   /** Test seam: the model call. */
   call?: LlmCall;
+  onCreditExhaustion?: LlmCall;
   /** Called when the provider can serve this pass's prefix from cache (Anthropic `message_start`). */
   onReady?: () => void;
   /** Job attempt that makes these calls; stamped into every try log so spend is attributed to the invocation. */
@@ -243,8 +254,9 @@ export async function runPass(opts: {
   const sleep = opts.sleep ?? Bun.sleep;
   let failures = 0;
   let limited = 0;
+  let subscription: LlmCall | undefined;
   for (let attempt = 1; ; attempt++) {
-    const res = await call({
+    const request: LlmRequest = {
       model: opts.spec.model,
       thinking: opts.spec.thinking,
       prompt,
@@ -253,7 +265,8 @@ export async function runPass(opts: {
       timeoutMs: timeoutSec * 1000,
       ...(idleLimitSec != null ? { idleTimeoutMs: idleLimitSec * 1000 } : {}),
       ...(opts.onReady ? { onMessageStart: opts.onReady } : {}),
-    });
+    };
+    const res = await (subscription ?? call)(request);
     const stdout = finderTryLog(res, cacheKey);
     // Every try keeps its own log, so a retried pass leaves evidence of each billed call. The name carries the job
     // attempt and the try, so a later job attempt never reuses an earlier call's log name. A timed-out try never
@@ -263,9 +276,16 @@ export async function runPass(opts: {
     const tried = `${stem}.${invocationTag(opts.jobAttempt ?? 1)}.a${attempt}`;
     await Bun.write(`${res.timedOut ? `${tried}.timeout` : tried}.jsonl`, stdout);
     rec = passFromResult(opts, res, stdout, timeoutSec, idleTimeoutSec, attempt);
-    usage = addUsage(usage, rec.usage);
+    if (res.provider !== "claude-code") usage = addUsage(usage, rec.usage);
+    if (!subscription && opts.onCreditExhaustion && depletedClaudeCredits(request, res)
+      && !opts.signal?.aborted && (opts.deadlineMs == null || Date.now() < opts.deadlineMs)) {
+      subscription = opts.onCreditExhaustion;
+      // No API prefix was cached. Release the waiting lanes instead of waiting on the CLI.
+      opts.onReady?.();
+      continue;
+    }
     if (!res.timedOut && res.stopReason !== "aborted" && res.status !== 429) await Bun.write(`${stem}.jsonl`, stdout);
-    if (!rec.error || res.stopReason === "length" || isBillingFailure(res) || opts.signal?.aborted) break;
+    if (subscription || !rec.error || res.stopReason === "length" || isBillingFailure(res) || opts.signal?.aborted) break;
     if (res.status === 429) {
       limited++;
       const wait = rateLimitWaitMs(limited, res.retryAfterMs);
@@ -280,7 +300,7 @@ export async function runPass(opts: {
     }
     if (++failures >= 2) break;
   }
-  return { ...rec, usage, ms: Math.round(performance.now() - t0), cacheKey };
+  return { ...rec, usage, subscriptionRetry: !!subscription, ms: Math.round(performance.now() - t0), cacheKey };
 }
 
 /** Billed tokens and cost of every attempt, so a retried pass is not under-counted. */
@@ -316,9 +336,7 @@ function passFromResult(
   if (res.stopReason === "aborted") return fail(`finder error: aborted on ${opts.spec.model} (attempt ${attempt})`);
   if (res.stopReason === "error") {
     const message = (res.errorMessage ?? "provider error").slice(0, 400);
-    return fail(isBillingFailure(res)
-      ? `finder error: Anthropic API credits exhausted; finders do not fall back to a subscription: ${message}`
-      : `finder error: ${message}`);
+    return fail(`finder error: ${message}`);
   }
   const parsed = res.text.trim().length > 0 ? parseFinderText(res.text, opts.pass.lane, opts.spec.model) : null;
   if (res.stopReason === "length" && (parsed == null || "error" in parsed)) {

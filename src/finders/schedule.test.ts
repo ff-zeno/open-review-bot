@@ -122,19 +122,20 @@ describe("runScheduledPasses", () => {
 describe("cache groups", () => {
   const tick = () => new Promise(r => setTimeout(r, 5));
 
+  // case: RECIPE-003
   test("siblings never start before the primer is ready; ready() releases them", async () => {
     const events: string[] = [];
     const hold = Promise.withResolvers<void>();
     let markReady = () => {};
     const item = (name: string) => ({
-      model: "anthropic-credits/claude-haiku-5-5", tokens: 1, group: "g",
+      model: "anthropic/claude-haiku-5-5", tokens: 1, group: "g",
       run: async ({ ready }: { ready: () => void }) => {
         events.push(`start ${name}`);
         if (name === "primer") { markReady = ready; await hold.promise; }
         return name;
       },
     });
-    const done = runScheduledPasses({ items: [item("primer"), item("s1"), item("s2")], providerConcurrency: {}, readiness: () => ({ kind: "message_start", fallbackMs: 60_000 }) });
+    const done = runScheduledPasses({ items: [item("primer"), item("s1"), item("s2")], providerConcurrency: {} });
     await tick();
     expect(events).toEqual(["start primer"]);
     markReady();
@@ -148,7 +149,7 @@ describe("cache groups", () => {
     const events: string[] = [];
     const result = await runScheduledPasses({
       items: ["primer", "sibling"].map(name => ({
-        model: "refuseless-flux/deepseek-v4.1-flash-fast", tokens: 1, group: "g",
+        model: "refuseless/deepseek-v4.1-flash-fast", tokens: 1, group: "g",
         run: async () => {
           events.push(`start ${name}`);
           await tick();
@@ -168,7 +169,7 @@ describe("cache groups", () => {
   test("every Anthropic primer starts before any Anthropic sibling", async () => {
     const started: string[] = [];
     const items = ["a", "b", "c"].flatMap(g => [0, 1, 2].map(i => ({
-      model: g === "c" ? "anthropic-credits/claude-opus-5-5" : "anthropic-credits/claude-haiku-5-5", tokens: 1, group: g,
+      model: g === "c" ? "anthropic/claude-opus-5-5" : "anthropic/claude-haiku-5-5", tokens: 1, group: g,
       run: async ({ ready }: { ready: () => void }) => { started.push(`${g}${i}`); ready(); await tick(); return `${g}${i}`; },
     })));
     const result = await runScheduledPasses({ items, providerConcurrency: {} });

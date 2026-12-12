@@ -13,7 +13,12 @@ function prefixOf(body: string): string {
   return body.slice(0, at + packetJson.length);
 }
 
+// case: RECIPE-003
 describe.each([
+  ["anthropic/claude-haiku-5-5", "xhigh"],
+  ["anthropic/claude-opus-5-5", "medium"],
+  ["refuseless/deepseek-v4.1-flash-fast", "low"],
+  ["refuseless/glm-5.3-flash-abliterated", "low"],
   ["anthropic-credits/claude-haiku-5-5", "high"],
   ["refuseless-flux/glm-5.3-flash-abliterated", "low"],
 ])("%s request body", (id, thinking) => {
@@ -35,7 +40,7 @@ describe.each([
 
 describe("cache markers", () => {
   test("Anthropic: system and packet carry cache_control, the lane block does not, and there are no tools", () => {
-    const body = requestBody(llmModel("anthropic-credits/claude-opus-5-5"), "medium", lane("correctness"), "k") as {
+    const body = requestBody(llmModel("anthropic/claude-opus-5-5"), "medium", lane("correctness"), "k") as {
       system: { cache_control?: unknown }[];
       messages: { content: { text: string; cache_control?: unknown }[] }[];
       tools?: unknown;
@@ -78,8 +83,8 @@ describe("cache markers", () => {
       const prompt = { ...lane(name), packet: pkt };
       return requestBody(llmModel(id), "low", prompt, cacheGroupKey(id, "low", pkt)) as { prompt_cache_key?: string };
     };
-    const deepseek = "refuseless-flux/deepseek-v4.1-flash-fast";
-    const glm = "refuseless-flux/glm-5.3-flash-abliterated";
+    const deepseek = "refuseless/deepseek-v4.1-flash-fast";
+    const glm = "refuseless/glm-5.3-flash-abliterated";
     const key = refuseless(deepseek, packet, "correctness").prompt_cache_key!;
     expect(key.length).toBeLessThanOrEqual(200);
     expect(refuseless(deepseek, packet, "security").prompt_cache_key).toBe(key);

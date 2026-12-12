@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROOT } from "../lib/config.ts";
+import { loadGlobalConfig, ROOT } from "../lib/config.ts";
 import type { GlobalConfig, RepoConfig } from "../lib/types.ts";
 import { collectRunCost } from "../metrics/run-cost.ts";
 import { QueueStore } from "../queue/store.ts";
@@ -192,6 +192,24 @@ test("two v2 attempts record each billed stage once, including a partial failure
   q.recordRunUsage(job.id, 1, await collectRunCost(runDir));
   expect(ledger(q, job.id)).toEqual(rows);
   expect(q.monthSpendUsd(MONTH)).toBeCloseTo(total, 10);
+});
+
+// case: RECIPE-001
+test("the launch template runs both Decisions calls and flags a critical change for Opus", async () => {
+  const dir = await workDir();
+  const { runDir, headDir, diffPath, config } = await layout(dir);
+  await mkdir(join(dir, "config"));
+  await copyFile(join(ROOT, "config/open-review-bot.example.yml"), join(dir, "config/open-review-bot.yml"));
+  const { stages } = await loadGlobalConfig(dir);
+  const fake = installFake({ triageTokens: 500, routeTokens: 250, criticalBehavior: 0.95 });
+  try {
+    await throughRoute({ cfg: { ...config, stages }, repo: repoCfg, runDir, headDir, diffPath });
+  } finally {
+    fake.restore();
+  }
+  expect(fake.calls.map(c => c.kind)).toEqual(["triage", "route"]);
+  const { plan } = await Bun.file(join(runDir, "route.json")).json();
+  expect(plan.clusters).toContainEqual(expect.objectContaining({ critical_finder: true, files: ["src/f0.go"] }));
 });
 
 // case: PRV-042
