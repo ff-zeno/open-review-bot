@@ -1,0 +1,42 @@
+title = "open-review-bot gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "private-key-pem"
+description = "Private key material"
+regex = '''-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'''
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[A-Za-z0-9_-]{20,}'''
+
+[[rules]]
+id = "openai-or-xai-key"
+description = "OpenAI / xAI / OpenRouter API key"
+regex = '''(sk-proj-|sk-or-v1-|xai-)[A-Za-z0-9_-]{20,}'''
+
+[[rules]]
+id = "tailnet-hostname"
+description = "Private Tailscale MagicDNS hostname"
+regex = '''[a-z0-9-]+\.tail[0-9a-f]{4,}\.ts\.net'''
+
+[[rules]]
+id = "hardcoded-home-path"
+description = "Hardcoded local user home path"
+regex = '''(/home/[a-zA-Z0-9._-]+/|/Users/[a-zA-Z0-9._-]+/)'''
+
+[allowlist]
+description = "Allow documentation placeholders and example files"
+paths = [
+  '''^docs/''',
+  '''\.example(\.[a-z0-9]+)?$''',
+  '''^scripts/check-leaks\.sh$''',
+  '''^\.gitleaks\.toml$''',
+]
+regexes = [
+  '''/home/user/''',
+  '''/home/youruser/''',
+]

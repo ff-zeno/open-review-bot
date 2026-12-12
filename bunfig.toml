@@ -1,0 +1,3 @@
+[test]
+# work/ holds checked-out PR trees; their test files are not ours.
+pathIgnorePatterns = ["work/**"]

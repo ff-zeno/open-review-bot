@@ -1,0 +1,78 @@
+# Per-repository review configuration.
+# Copy to `config/repos.yml` (gitignored) and add your repositories.
+#
+# pack: go | react-ts (required). Stack defaults live in packs/<pack>/.
+# Optional per-repo prompt overlays live in profiles/<repo-name>/ (gitignored). <repo-name> is ONLY the
+# repository name without the `owner/` prefix: for `acme/example-go-service` use profiles/example-go-service/.
+
+repos:
+  acme/example-go-service:
+    base_branches: [main, develop]
+    clone_url: https://github.com/acme/example-go-service.git
+    pack: go
+    max_inline: 15
+    gitleaks_config: .gitleaks.toml
+    deny_paths: []
+    sensitive_paths:
+      - "auth/**"
+      - "billing/**"
+      - "db/migrations/**"
+    static:
+      rule_pack: rules/example
+      # List Go module directories; use "." for a root module.
+      deadcode_modules: []
+    lanes:
+      correctness:
+        triggers: ["**/*.go"]
+      security:
+        triggers: ["**/*.go", "**/handlers/**", "auth/**", "billing/**"]
+      runtime:
+        triggers: ["**/*.go"]
+      contracts:
+        triggers: ["**/*.proto", "**/swagger*", "**/main.go", "deployments/**"]
+      sql-data:
+        triggers: ["db/**", "**/*.sql"]
+      deploy:
+        triggers: ["deployments/**", "Dockerfile*", ".github/workflows/**"]
+      hygiene:
+        triggers: ["**/*.go"]
+      other-code:
+        triggers: ["**/*.py", "**/*.sh", "**/*.js", "**/*.ts", "**/*.json", "**/*.yaml", "**/*.yml", "**/*.toml"]
+        exclude: ["deployments/**", "**/*.md"]
+      tests:
+        triggers: ["**/*.go"]
+      docs-kb:
+        triggers: ["**"]
+        exclude: ["docs/**", "**/*.md"]
+
+  acme/example-web-app:
+    base_branches: [main, develop]
+    clone_url: https://github.com/acme/example-web-app.git
+    pack: react-ts
+    max_inline: 15
+    gitleaks_config: null
+    deny_paths: []
+    sensitive_paths:
+      - "src/auth/**"
+      - "src/api/**"
+    lanes:
+      correctness:
+        triggers: ["src/**/*.ts", "src/**/*.tsx", "src/**/*.js", "src/**/*.jsx"]
+      contracts:
+        triggers: ["src/api/**", "src/types/**"]
+      security:
+        triggers: ["src/**/*.ts", "src/**/*.tsx", "src/auth/**"]
+      performance:
+        triggers: ["src/**/*.ts", "src/**/*.tsx"]
+      a11y-ux:
+        triggers: ["src/**/*.tsx", "src/**/*.scss", "src/**/*.css"]
+      hygiene:
+        triggers: ["src/**/*.ts", "src/**/*.tsx", "src/**/*.scss"]
+      other-code:
+        triggers: ["**/*.py", "**/*.sh", "**/*.json", "**/*.yaml", "**/*.yml", "scripts/**"]
+        exclude: ["src/**"]
+      tests:
+        triggers: ["src/**/*.ts", "src/**/*.tsx", "e2e/**"]
+      docs-kb:
+        triggers: ["**"]
+        exclude: ["docs/**", "**/*.md"]

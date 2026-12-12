@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "open-review-bot/review.schema.json",
+  "title": "open-review-bot consolidated review",
+  "description": "Written by the coordinator to work/runs/<job>/review.json. The post step validates it against this schema and the manifest, checks evidence against tree/, computes fingerprints, and renders or posts it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "job_id", "head_sha", "walkthrough", "lanes", "findings", "dropped"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "job_id": { "type": "string" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "walkthrough": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Lines on what the PR changes: the model's 2-5 bullets plus any system lines (coverage, partial-review banner). Length is not validated." },
+    "lanes": {
+      "type": "array",
+      "description": "One entry per manifest lane, same ids, no extras.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "raw_findings"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "enum": ["completed", "failed", "skipped"] },
+          "reason": { "type": "string", "description": "Required for failed and skipped: e.g. timeout, invalid_output, rate_limited, or the manifest skip_reason." },
+          "raw_findings": { "type": "integer", "minimum": 0 },
+          "note": { "type": "string", "description": "Coordinator remark, e.g. lane judged pointless but run anyway." }
+        },
+        "allOf": [
+          { "if": { "properties": { "status": { "enum": ["failed", "skipped"] } } }, "then": { "required": ["reason"] } }
+        ]
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Verified, deduplicated findings, highest priority first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["priority", "category", "file", "line", "title", "body", "fix", "evidence", "agent_prompt", "lanes"],
+        "properties": {
+          "priority": { "enum": ["P0", "P1", "P2", "P3"] },
+          "category": { "enum": ["security", "correctness", "runtime", "contracts", "tests", "hygiene", "docs", "data", "deploy", "performance", "a11y", "ux"] },
+          "effort": { "enum": ["quick", "moderate", "involved"] },
+          "sub_label": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "file": { "type": "string" },
+          "line": { "type": ["integer", "null"], "minimum": 1 },
+          "title": { "type": "string", "maxLength": 120 },
+          "body": { "type": "string", "description": "Reviewer-facing explanation." },
+          "fix": { "type": "string" },
+          "evidence": { "type": "string", "description": "Verbatim text from tree/<file> at head; the post step rejects the review if it does not occur." },
+          "agent_prompt": { "type": "string" },
+          "lanes": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Manifest lane ids that reported this finding." },
+          "verifier": { "enum": ["confirmed", "refuted", "not_run"], "description": "Result of the optional verifier subagent for contested P0/P1." }
+        }
+      }
+    },
+    "dropped": {
+      "type": "array",
+      "description": "Lane findings the coordinator did not reproduce. Feeds lane precision metrics.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lane", "file", "title", "reason"],
+        "properties": {
+          "lane": { "type": "string" },
+          "file": { "type": "string" },
+          "line": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "open_minor_findings": {
+      "type": "array",
+      "description": "Real minor findings still open from an earlier review (not fixed, no won't-fix reason). Merge-status reads this list.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fingerprint", "path", "title", "first_raised_pr"],
+        "properties": {
+          "fingerprint": { "type": "string" },
+          "path": { "type": "string" },
+          "line": { "type": ["integer", "null"] },
+          "title": { "type": "string" },
+          "first_raised_pr": { "type": ["integer", "null"] }
+        }
+      }
+    }
+  }
+}

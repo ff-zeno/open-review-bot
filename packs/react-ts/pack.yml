@@ -1,0 +1,11 @@
+id: react-ts
+description: Vite + React + TypeScript SPA covering state correctness, API compatibility, security, rendering performance, accessible interactions, regression coverage, hygiene, and documentation.
+default_lanes:
+  - correctness
+  - contracts
+  - security
+  - performance
+  - a11y-ux
+  - tests
+  - hygiene
+  - docs-kb

@@ -1,0 +1,242 @@
+{
+  "area": "pilot",
+  "machines": {
+    "usage-totals": {
+      "states": [
+        {
+          "id": "reviews-finished",
+          "label": "Reviews finished"
+        },
+        {
+          "id": "totals-shown",
+          "label": "Usage totals shown"
+        }
+      ],
+      "transitions": [
+        {
+          "from": "reviews-finished",
+          "to": "totals-shown",
+          "event": "open-usage-report",
+          "label": "Open the usage report",
+          "case": "PILOT-001"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "PILOT-001",
+      "title": "Usage totals count Claude Code subscription usage separately from API spend",
+      "tier": "medium",
+      "given": "Reviews have finished. Some used Claude Code subscription usage, some used API spend, and at least one mixed review used both.",
+      "when": "Someone opens the usage report.",
+      "then": "The totals include Claude Code subscription usage as its own count, separate from API spend, and mixed reviews contribute to both.",
+      "why": "People trying the bot cannot trust cost if subscription usage is left out of the totals.",
+      "source": "PILOT-001",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "state",
+        "machine": "usage-totals",
+        "at": "reviews-finished",
+        "event": "open-usage-report",
+        "expect_state": "totals-shown",
+        "asserts": [
+          {
+            "text": "The usage report counts Claude Code subscription usage.",
+            "polarity": "must"
+          },
+          {
+            "text": "The usage report shows subscription usage separately from API spend.",
+            "polarity": "must"
+          },
+          {
+            "text": "Mixed reviews that used both subscription and API include both in the totals.",
+            "polarity": "must"
+          },
+          {
+            "text": "The totals do not hide Claude Code subscription usage.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PILOT-002",
+      "title": "Read-only Claude review keeps intended tools and drops personal and repository MCP tools",
+      "tier": "medium",
+      "given": "A read-only Claude review is requested. Personal MCP tools and repository MCP tools are available in the environment.",
+      "when": "The runner starts that read-only review.",
+      "then": "The review keeps the intended read-only tools and does not receive personal or repository MCP tools.",
+      "why": "A read-only review that inherits extra MCP tools can touch things testers did not mean to expose.",
+      "source": "PILOT-002",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "sequence",
+        "actors": [
+          {
+            "id": "operator",
+            "label": "Operator"
+          },
+          {
+            "id": "runner",
+            "label": "Runner"
+          },
+          {
+            "id": "claude",
+            "label": "Claude"
+          }
+        ],
+        "setup": [
+          {
+            "actor": "operator",
+            "text": "A read-only Claude review is requested."
+          },
+          {
+            "actor": "runner",
+            "text": "Personal MCP tools and repository MCP tools exist in the environment."
+          }
+        ],
+        "steps": [
+          {
+            "from": "operator",
+            "to": "runner",
+            "text": "Start the read-only review.",
+            "kind": "action"
+          },
+          {
+            "from": "runner",
+            "to": "claude",
+            "text": "Launch Claude with the intended read-only tools.",
+            "kind": "call"
+          },
+          {
+            "from": "claude",
+            "to": "runner",
+            "text": "The review runs with that tool set.",
+            "kind": "return"
+          }
+        ],
+        "asserts": [
+          {
+            "text": "The read-only review keeps the intended read-only tools.",
+            "polarity": "must"
+          },
+          {
+            "text": "The read-only review does not include personal MCP tools.",
+            "polarity": "must_not"
+          },
+          {
+            "text": "The read-only review does not include repository MCP tools.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    },
+    {
+      "id": "PILOT-003",
+      "title": "Installed Opengrep runs in a sanitized launch; missing tools stay honest and do not block review",
+      "tier": "medium",
+      "given": "Opengrep is installed locally. The review launches in a sanitized environment. An optional static tool may be missing.",
+      "when": "The runner starts the review.",
+      "then": "Opengrep runs. If a tool is missing, the static review report does not claim clean coverage for it, and the review still finishes.",
+      "why": "Testers need real static checks when the tool is there, and an honest report that does not stall the review when it is not.",
+      "source": "PILOT-003",
+      "status": "approved",
+      "approved_at": "2026-12-12",
+      "comment": "auto: agent-owned",
+      "visual": {
+        "kind": "sequence",
+        "actors": [
+          {
+            "id": "operator",
+            "label": "Operator"
+          },
+          {
+            "id": "runner",
+            "label": "Runner"
+          },
+          {
+            "id": "opengrep",
+            "label": "Opengrep"
+          },
+          {
+            "id": "report",
+            "label": "Static review report"
+          }
+        ],
+        "setup": [
+          {
+            "actor": "operator",
+            "text": "A review is requested."
+          },
+          {
+            "actor": "runner",
+            "text": "The launch is sanitized."
+          },
+          {
+            "actor": "opengrep",
+            "text": "Opengrep is installed locally."
+          },
+          {
+            "actor": "report",
+            "text": "A static review report will be produced."
+          }
+        ],
+        "steps": [
+          {
+            "from": "operator",
+            "to": "runner",
+            "text": "Start the review.",
+            "kind": "action"
+          },
+          {
+            "from": "runner",
+            "to": "opengrep",
+            "text": "Run available static tools.",
+            "kind": "call"
+          },
+          {
+            "from": "opengrep",
+            "to": "runner",
+            "text": "Return Opengrep results.",
+            "kind": "return"
+          },
+          {
+            "from": "runner",
+            "to": "report",
+            "text": "Record what ran and what was missing.",
+            "kind": "call"
+          },
+          {
+            "from": "report",
+            "to": "operator",
+            "text": "Show the static review report.",
+            "kind": "return"
+          }
+        ],
+        "asserts": [
+          {
+            "text": "Opengrep runs because it is installed.",
+            "polarity": "must"
+          },
+          {
+            "text": "The review still finishes if an optional tool is missing.",
+            "polarity": "must"
+          },
+          {
+            "text": "The static review report does not claim clean coverage for a tool that did not run.",
+            "polarity": "must_not"
+          },
+          {
+            "text": "A missing optional tool does not block the review.",
+            "polarity": "must_not"
+          }
+        ]
+      }
+    }
+  ]
+}

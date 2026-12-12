@@ -1,0 +1,49 @@
+name: go
+description: Go services covering business correctness, security, concurrency, API compatibility, SQL integrity, deployments, regression coverage, hygiene, and documentation.
+generated_globs:
+  - "**/*.pb.go"
+  - "**/*.pb.cc"
+  - "**/*_pb2.py"
+  - "**/*.pb.swift"
+  - "**/*.pb.rb"
+  - "**/*.pb.php"
+  - "**/*.pb.h"
+  - "**/*.pb.ts"
+  - "**/__generated__/**"
+  - "**/openapi_client/**"
+  - "**/openapi_server/**"
+  - "**/*.graphql.ts"
+  - "**/*.generated.ts"
+  - "**/*.generated.js"
+  - "**/*.graphql.js"
+  - "**/*_grpc.py"
+  - "**/*Grpc.java"
+  - "**/*Grpc.cs"
+  - "**/*_grpc.ts"
+  - "**/*_grpc.js"
+  - "**/*_gen.go"
+  - "**/*generated.go"
+  - "**/zz_generated*.go"
+  - "**/*.min.js"
+  - "**/*.min.css"
+  - "**/*.js.map"
+  - "**/*.ts.map"
+  - "**/*.css.map"
+skip_globs:
+  - "go.sum"
+  - "**/*.pb.go"
+  - "**/*.gen.go"
+  - "**/vendor/**"
+static_tools:
+  - opengrep
+  - deadcode
+default_lanes:
+  - correctness
+  - security
+  - runtime
+  - contracts
+  - sql-data
+  - deploy
+  - hygiene
+  - tests
+  - docs-kb

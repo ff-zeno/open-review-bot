@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "open-review-bot/manifest.schema.json",
+  "title": "open-review-bot run manifest",
+  "description": "Written by the worker's prepare step into work/runs/<job>/manifest.json. The coordinator runs exactly these lanes; the post step checks review.json against it. All paths are relative to the run directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "job_id", "repo", "pr", "head_sha", "base_sha", "base_ref", "created_at", "max_inline", "lanes"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "job_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "repo": { "type": "string", "pattern": "^[^/]+/[^/]+$", "description": "owner/name" },
+    "pr": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "Pull request number; null for a pre-PR review." },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "base_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "Merge base of base_ref and head." },
+    "base_ref": { "type": "string" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "max_inline": { "type": "integer", "minimum": 0 },
+    "lanes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "lane", "status"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*(#[0-9]+)?$", "description": "Unique per manifest. Equals lane, or lane#N for redundant pairs." },
+          "lane": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "status": { "enum": ["run", "skipped"] },
+          "skip_reason": { "type": "string", "description": "Required when status is skipped." },
+          "agent": { "enum": ["lane-trusted"] },
+          "model": { "type": "string", "pattern": "^[^/]+/.+$", "description": "provider/model id without a thinking suffix." },
+          "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Pinned on the generated task_agent as thinking-level." },
+          "task_agent": { "type": "string", "pattern": "^lane-trusted--[a-z0-9-]+--[a-z0-9-]+--[a-z0-9-]+$", "description": "OMP agent name the coordinator passes as task.agent. The agent file pins model and thinking." },
+          "task": { "type": "string", "description": "prompts/<id>.md: fully rendered task text (generic lane prompt + target overlay + packet instructions)." },
+          "packet": { "type": "string", "description": "packets/<id>.md: lane packet after the egress filter." },
+          "output_schema": { "const": "schemas/findings.schema.json" },
+          "redacted": { "type": "boolean", "description": "gitleaks redacted at least one span in this lane's packet." },
+          "matched_files": { "type": "array", "items": { "type": "string" } }
+        },
+        "allOf": [
+          { "if": { "properties": { "status": { "const": "run" } } }, "then": { "required": ["agent", "model", "task_agent", "task", "packet", "output_schema", "redacted", "matched_files"] } },
+          { "if": { "properties": { "status": { "const": "skipped" } } }, "then": { "required": ["skip_reason"] } }
+        ]
+      }
+    }
+  }
+}

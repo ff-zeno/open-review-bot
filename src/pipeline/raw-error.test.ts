@@ -1,0 +1,23 @@
+import { afterAll, expect, test } from "bun:test";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { consolidateCommand } from "../consolidate/command.ts";
+import { loadFinderRun } from "./replay.ts";
+const dirs: string[] = [];
+afterAll(async () => { for (const d of dirs) await Bun.$`trash -- ${d}`.quiet().nothrow(); });
+for (const wrapped of [false, true]) test(`raw error overrides empty approval (wrapped=${wrapped})`, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'raw-error-')); dirs.push(root);
+  await mkdir(join(root, 'raw')); await mkdir(join(root, 'tree'));
+  const manifest = {schema_version:1,job_id:'job-1',repo:'o/r',pr:1,head_sha:'a'.repeat(40),base_sha:'b'.repeat(40),base_ref:'main',created_at:'2026-01-01T00:00:00.000Z',max_inline:15,lanes:[{id:'correctness',lane:'correctness',status:'run',agent:'lane-trusted',model:'fake/a',task_agent:'lane-trusted--correctness--fake-a--low',task:'prompts/correctness.md',packet:'packets/correctness.md',output_schema:'schemas/findings.schema.json',redacted:false,matched_files:[]}]};
+  await Bun.write(join(root, 'manifest.json'), JSON.stringify(manifest));
+  await Bun.write(join(root, 'diff.patch'), '');
+  const approval = {lane:'correctness',model:'fake/a',approve:true,findings:[]};
+  await Bun.write(join(root, 'raw/correctness.json'), JSON.stringify(wrapped ? {error:'provider failed',result:approval} : {...approval,error:'provider failed'}));
+  const replay = await loadFinderRun(root);
+  expect(replay.laneResults.get('correctness')).toHaveProperty('error');
+  expect(await consolidateCommand(['--run',root,'--tree',join(root,'tree'),'--out',join(root,'report.json')])).toBe(0);
+  const report = await Bun.file(join(root,'report.json')).json();
+  expect(report.lanes[0].status).toBe('failed');
+  expect(report.candidates).toEqual([]);
+});

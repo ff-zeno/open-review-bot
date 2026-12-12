@@ -1,0 +1,37 @@
+# Runtime data
+work/
+state.db
+state.db-*
+node_modules/
+.cache/
+.leak-patterns.local
+
+# Local secrets & environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+open-review-bot.local.json
+flux-review.local.json
+
+# Local configs (tracked *.example.yml files stay in git)
+config/open-review-bot.yml
+config/repos.yml
+config/models.yml
+config/models.local.yml
+config/flux-review.yml
+
+# Private per-repo profiles and static rules (keep example/ tracked)
+# profiles/<repo-name>/ uses only the repo name, without the owner/ prefix.
+profiles/*
+!profiles/example/
+!profiles/example/**
+rules/*
+!rules/example/
+!rules/example/**
+
+# Local deployment units (keep *.example tracked)
+deploy/*.service
+!deploy/*.service.example

@@ -1,0 +1,191 @@
+# Stage 1 router: path globs + diff stats decide tags; untagged clusters go to a decision model.
+# Tags: auth, secrets, money, sql, concurrency, external-api, schema-proto, deploy, tests-only, docs-only.
+#
+# Skip policy (wrongful skip is the expensive error):
+#   tests     — run on any non-test logic change; skip only docs-only / generated.
+#   docs-kb   — run when the cluster touches public surface (exported API, config,
+#               CLI, env, scripts, HTTP handlers, proto). Skip test-only / internal-only.
+#   security  — run on handlers, app wiring, auth, config, external IO; default on
+#               when unsure. Skip docs-only / tests-only / generated / tiny.
+
+min_confidence: 0.6
+
+# Critical-cluster finder gate, used when routing with criticality on:
+# run it where criticality_p >= gate for the client that scored the cluster. Unscored
+# clusters and clients without a gate fail open (finder runs). Thresholds are per client
+# because score distributions differ across clients. Tune them on your own PRs.
+criticality_gate:
+  openai: 0.55
+  jev: 0.65
+  mercury: 0.65
+
+skip_globs:
+  - "go.sum"
+  - "**/*.pb.go"
+  - "**/*.gen.go"
+  - "**/vendor/**"
+
+tiny_change:
+  max_lines: 20
+  lanes: [correctness, other-code]
+
+default_code_lanes: [correctness, hygiene, other-code]
+
+frontier_tags: [auth, secrets, money]
+
+# match: all  — every file in the cluster must match (exclusive if it fires).
+# match: any  — any file glob or patch_regex hit.
+tags:
+  docs-only:
+    match: all
+    globs:
+      - "**/*.md"
+      - "**/*.mdx"
+      - "**/*.rst"
+      - "**/*.txt"
+      - "**/*.png"
+      - "**/*.jpg"
+      - "**/*.jpeg"
+      - "**/*.gif"
+      - "**/*.svg"
+      - "**/*.webp"
+  tests-only:
+    match: all
+    globs:
+      - "**/*_test.go"
+      - "**/*_test.ts"
+      - "**/*.test.ts"
+      - "**/*.test.js"
+      - "**/testdata/**"
+  auth:
+    match: any
+    globs:
+      - "**/auth/**"
+      - "services/auth/**"
+      - "**/*auth*/**"
+      - "**/*auth*"
+  secrets:
+    match: any
+    globs:
+      - "**/*secret*"
+      - "**/*token*"
+      - "**/*crypto*"
+      - "**/security/**"
+      - "core/security/**"
+  money:
+    match: any
+    globs:
+      - "**/billing/**"
+      - "**/ledger*/**"
+      - "**/*payment*"
+      - "**/*invoice*"
+  sql:
+    match: any
+    globs:
+      - "**/*.sql"
+      - "db/**"
+      - "**/migrations/**"
+      - "**/reporting/**"
+      - "**/*repository*"
+  concurrency:
+    match: any
+    globs: []
+    patch_regex:
+      - "\\bgo func\\b"
+      - "\\bgo \\("
+      - "\\bgo [A-Za-z_][A-Za-z0-9_]*\\("
+      - "make\\(chan\\b"
+      - "\\bchan\\s"
+      - "\\bsync\\."
+      - "WaitGroup"
+      - "\\bMutex\\b"
+      - "errgroup"
+      - "\\batomic\\."
+  external-api:
+    match: any
+    globs:
+      - "integrations/**"
+      - "**/providers/**"
+      - "services/webhooks/**"
+      - "**/*webhook*"
+  schema-proto:
+    match: any
+    globs:
+      - "**/*.proto"
+      - "**/swagger*"
+      - "**/openapi*"
+      - "**/schema/**"
+  deploy:
+    match: any
+    globs:
+      - "deployments/**"
+      - "**/Dockerfile*"
+      - "**/*.sh"
+      - ".github/**"
+      - "**/helm/**"
+      - "**/*compose*.yml"
+      - "**/*compose*.yaml"
+      - "**/infra/**"
+
+lane_map:
+  docs-only: [docs-kb]
+  tests-only: [tests, correctness]
+  schema-proto: [contracts, sql-data]
+  deploy: [deploy, security]
+  auth: [security, correctness, runtime]
+  secrets: [security]
+  money: [security, correctness, sql-data]
+  sql: [sql-data, correctness]
+  concurrency: [runtime, correctness]
+  external-api: [runtime, security, correctness]
+
+# Extra lanes when any file in the cluster matches, even if the exclusive tag did not fire.
+lane_if_any:
+  tests: ["**/*_test.go", "tests/**"]
+  docs-kb: ["**/*.md", "docs/**"]
+  other-code: ["**/*.py", "**/*.sh", "**/*.bash", "**/*.js", "**/*.cjs", "**/*.mjs", "**/*.ts", "**/*.json", "**/*.yaml", "**/*.yml", "**/*.toml"]
+
+# Opt-out lanes applied after tag maps.
+always:
+  tests:
+    except_tags: [docs-only]
+    except_generated: true
+  docs-kb:
+    except_tags: [tests-only]
+    except_generated: true
+    require_surface: true
+  security:
+    except_tags: [docs-only, tests-only]
+    except_generated: true
+    except_tiny: true
+
+# Public / docs-relevant surface. Absence of every signal = internal-only.
+surface:
+  tags: [schema-proto, deploy, external-api, auth, secrets, money]
+  globs:
+    - "**/*.md"
+    - "docs/**"
+    - "**/*.proto"
+    - "**/swagger*"
+    - "**/openapi*"
+    - "**/*.sh"
+    - "scripts/**"
+    - "**/cmd/**"
+    - "**/api/**"
+    - "**/*handler*"
+    - "**/handlers/**"
+    - "**/config/**"
+    - "**/*config*"
+    - "**/doc.go"
+    - "**/*.env*"
+  patch_regex:
+    - "(?:^|\\n)\\+func [A-Z]"
+    - "(?:^|\\n)\\+func \\([^)]+\\) [A-Z]"
+    - "(?:^|\\n)\\+type [A-Z]"
+    - "os\\.Getenv"
+    - "os\\.LookupEnv"
+    - "\\bflag\\."
+    - "\\bcobra\\."
+    - "http\\.(Handle|HandleFunc|ListenAndServe)"
+    - "ServeHTTP"
+

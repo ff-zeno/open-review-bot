@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "open-review-bot/findings.schema.json",
+  "title": "open-review-bot lane result",
+  "description": "Structured result every review lane returns to the coordinator. Modeled on the acme/example-service review pipeline's findings schema; executor dropped (model carries it), category, confidence, and agent_prompt added. Keep it compact: every lane result enters the coordinator context.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lane", "model", "approve", "findings"],
+  "properties": {
+    "lane": { "type": "string", "description": "Manifest lane id, e.g. \"correctness\" or \"correctness#2\" for a redundant pair." },
+    "model": { "type": "string", "description": "provider/model id the lane ran on." },
+    "approve": { "type": "boolean", "description": "true when the lane found no valid issue at any severity (LOW/NIT count as findings)." },
+    "findings": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "category", "confidence", "file", "line", "title", "problem", "evidence", "fix", "agent_prompt"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NIT"] },
+          "category": { "type": "string", "enum": ["security", "correctness", "runtime", "contracts", "tests", "hygiene", "docs", "data", "deploy", "performance", "a11y", "ux"] },
+          "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "file": { "type": "string", "description": "Repo-relative path." },
+          "line": { "type": ["integer", "null"], "minimum": 1, "description": "1-based line in the head revision, or null when not line-specific." },
+          "title": { "type": "string", "maxLength": 120 },
+          "problem": { "type": "string", "maxLength": 800 },
+          "evidence": { "type": "string", "maxLength": 400, "description": "Up to 3 lines copied verbatim from the cited file at head. The post step rejects evidence that does not occur in the file." },
+          "fix": { "type": "string", "maxLength": 600 },
+          "agent_prompt": { "type": "string", "maxLength": 800, "description": "Self-contained instruction for an implementer agent: file, location, problem, fix, and the test to add." }
+        }
+      }
+    }
+  }
+}

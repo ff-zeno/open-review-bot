@@ -1,0 +1,139 @@
+# Open ReviewBot global configuration.
+# Copy this file to `config/open-review-bot.yml` (gitignored) and customize for your environment.
+# Relative paths resolve against the repository root.
+
+mode: shadow                # shadow: render review.md locally, never post. live: post as the GitHub App.
+work_dir: work              # mirrors/, runs/, sessions/
+state_db: state.db
+
+# GitHub App credentials (environment variable names — never put secrets in this file).
+github:
+  app_id_env: GITHUB_APP_ID
+  private_key_env: GITHUB_APP_PRIVATE_KEY
+
+# Agent runner for verify, merge, and final-review (orchestrate) stages.
+# Options: claude-code (default), omp, codex, antigravity, direct-api
+# You can also override `runner:` on individual stages or fallback entries below.
+runner:
+  default: claude-code
+  claude_code:
+    binary: claude
+    # Uses the Claude subscription by default. Set true to bill ANTHROPIC_API_KEY instead.
+    use_api_key: false
+  omp:
+    binary: omp
+    profile: open-review-bot
+  codex:
+    binary: codex
+  antigravity:
+    binary: agy
+  direct_api:
+    max_turns: 12
+
+concurrency: 2              # PR jobs at once
+omp_process_limit: 8        # daemon-wide cap on concurrent child agent processes
+poll_interval_s: 60
+
+# auto_review: false -> reviews start only on request (remote CLI/API submit or an @mention comment).
+# auto_review: true  -> also review every newly opened PR automatically (at/after review_since).
+auto_review: false
+stale_review:
+  max_commits: 3
+  max_lines: 100
+# GitHub login to match in PR comments: "@open-review-bot review" (the App's own bot login also matches).
+mention_handle: "open-review-bot"
+coordinator_timeout_min: 120
+
+# Optional private review API and web dashboard used by the remote CLI (`open-review-bot check|submit|...`).
+# Omit the `http:` and `identities:` blocks entirely to disable HTTP.
+# http:
+#   listen: 127.0.0.1:8787
+#   public_origin: https://review.example.com   # URL developers and the dashboard use to reach this server
+#   # dev_insecure_http: true                   # loopback-only plain HTTP for local testing
+#
+# One identity per developer. Each gets a bearer token; only its SHA-256 hash is stored here or in the environment.
+# Generate a token and its hash (keep the token for the developer, put only the hash in .env):
+#   openssl rand -hex 32 | tee /dev/stderr | tr -d '\n' | sha256sum
+# identities:
+#   - name: alice
+#     token_sha256_env: REVIEW_BOT_TOKEN_SHA256_ALICE   # env var holding the hash, or use token_sha256: <64-hex>
+#     repos:
+#       acme/my-service: [read, submit]                 # read: view reviews; submit: request reviews
+
+retention:
+  run_days: 7
+  abandon_hours: 24
+  work_size_cap_gb: 20
+
+pipeline: v2
+
+# Stage routing table.
+# Finder models use direct HTTP APIs (defined in config/models.yml).
+# Verify, merge, and orchestrate use the configured `runner` (default: claude-code on your Claude subscription).
+stages:
+  triage:
+    # Triage is OFF by default: it scores PR risk with an OpenAI model and requires an OpenAI API key
+    # (set OPENAI_API_KEY in .env). Set enabled: true only after configuring that key.
+    enabled: false
+    compact_max_files: 10
+    compact_max_lines: 300
+    full_min_files: 40
+    full_min_lines: 2000
+    lane_threshold: 0.35
+    critical_behavior_threshold: 0.9
+    master:
+      compact_max_files: 7
+      compact_max_lines: 200
+      full_min_files: 30
+      full_min_lines: 1500
+      lane_threshold: 0.2
+  route:
+    model: rules
+    thinking: null
+    fallbacks: []
+  finders:
+    max_output_tokens: 49152
+    # Default cheap finders: DeepSeek + GLM on Refuseless (swap to OpenRouter/DeepInfra/etc. in config/models.yml)
+    models:
+      - { model: refuseless/deepseek-v4.1-flash-fast, thinking: low }
+      - { model: refuseless/glm-5.3-flash-abliterated, thinking: low }
+    # Optional extra finder on every lane (Anthropic API credits)
+    extra_models:
+      - { model: anthropic/claude-haiku-5-5, thinking: xhigh }
+    # Optional frontier finder on high-risk clusters (Anthropic API credits); set to null to disable
+    frontier:
+      model: anthropic/claude-opus-5-5
+      thinking: medium
+    timeout_s: 900
+    idle_timeout_s: 90
+    concurrency: 3
+    provider_concurrency:
+      refuseless/deepseek-v4.1-flash-fast: 4
+      refuseless/glm-5.3-flash-abliterated: 4
+      anthropic: 8
+    large_packet_threshold: 8
+    frontier_packet_cap: 4
+    deepseek_token_budget: 25000
+    relmap_fraction: 0.3
+    prepare_timeout_min: 120
+    cost_ceiling_usd: 25
+    non_service_dirs: [docs, scripts, .github, tests]
+  merge:
+    model: anthropic/claude-sonnet-5-5
+    thinking: medium
+    # No fallback by default. Add models you have access to; see docs/providers-and-runners.md.
+    fallbacks: []
+  verify:
+    model: anthropic/claude-sonnet-5-5
+    thinking: medium
+    fallbacks: []
+    concurrency: 4
+    timeout_s: 480
+    retries: 1
+    low_nit_min_models: 2
+    memory_line_window: 5
+    memory_title_jaccard: 0.4
+  orchestrate:
+    model: anthropic/claude-opus-5-5
+    thinking: medium
+    fallbacks: []

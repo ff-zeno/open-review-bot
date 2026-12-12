@@ -1,0 +1,199 @@
+# Stage 1 router: path globs + diff stats decide tags; untagged clusters go to a decision model.
+# Tags: auth, secrets, money, api-client, styles-only, tests-only, docs-only.
+#
+# Skip policy (wrongful skip is the expensive error):
+#   tests        — run on any non-test logic change; skip only docs-only / generated.
+#   docs-kb      — run when the cluster touches public surface (routes, env, API client,
+#                  config, exported components, AGENTS.md). Skip test-only / internal-only.
+#   security     — run on auth, tokens, API client, config, URL building, HTML sinks;
+#                  default on when unsure. Skip docs-only / tests-only / generated / tiny.
+#   performance  — run on component, hook, store, and query changes; skip docs-only /
+#                  tests-only / generated / tiny.
+#   a11y-ux      — run on TSX and SCSS; skip docs-only / tests-only / generated / tiny.
+#                  styles-only clusters still run a11y-ux via lane_map.
+
+min_confidence: 0.6
+
+# Critical-cluster finder gate, used when routing with criticality on:
+# run it where criticality_p >= gate for the client that scored the cluster. Unscored
+# clusters and clients without a gate fail open (finder runs). Thresholds are per client
+# because score distributions differ across clients. Tune them on your own PRs.
+criticality_gate:
+  openai: 0.55
+  jev: 0.65
+  mercury: 0.65
+
+skip_globs:
+  - "pnpm-lock.yaml"
+  - "package-lock.json"
+  - "yarn.lock"
+  - "**/generated/**"
+  - "**/*.gen.ts"
+  - "**/*.generated.ts"
+  - "src/api/generated/**"
+  - "public/**"
+  - "src/assets/**"
+  - "src/imgs/**"
+  - "patches/**"
+  - "dist/**"
+  - "**/*.png"
+  - "**/*.jpg"
+  - "**/*.jpeg"
+  - "**/*.gif"
+  - "**/*.webp"
+  - "**/*.ico"
+  - "**/*.woff"
+  - "**/*.woff2"
+  - "**/*.ttf"
+
+tiny_change:
+  max_lines: 20
+  lanes: [correctness, other-code]
+
+default_code_lanes: [correctness, hygiene, other-code]
+
+frontier_tags: [auth, secrets, money]
+
+# match: all  — every file in the cluster must match (exclusive if it fires).
+# match: any  — any file glob or patch_regex hit.
+tags:
+  docs-only:
+    match: all
+    globs:
+      - "**/*.md"
+      - "**/*.mdx"
+      - "**/*.rst"
+      - "**/*.txt"
+      - "**/*.png"
+      - "**/*.jpg"
+      - "**/*.jpeg"
+      - "**/*.gif"
+      - "**/*.svg"
+      - "**/*.webp"
+  tests-only:
+    match: all
+    globs:
+      - "**/*.test.ts"
+      - "**/*.test.tsx"
+      - "**/*.spec.ts"
+      - "**/*.spec.tsx"
+      - "**/__tests__/**"
+      - "e2e/**"
+      - "src/setupTests.ts"
+      - "src/test-utils/**"
+  styles-only:
+    match: all
+    globs:
+      - "**/*.scss"
+      - "**/*.css"
+      - "**/*.sass"
+  auth:
+    match: any
+    globs:
+      - "src/features/login/**"
+      - "src/features/oauth/**"
+      - "src/stores/auth.ts"
+      - "src/hooks/http.ts"
+      - "src/hooks/logout.ts"
+      - "src/constants/auth.ts"
+      - "**/*auth*"
+  secrets:
+    match: any
+    globs:
+      - "**/*secret*"
+      - "**/*token*"
+      - "src/utils/storage.ts"
+      - "src/hooks/http.ts"
+      - "**/*.env*"
+      - "secretspec.toml"
+    patch_regex:
+      - "localStorage"
+      - "sessionStorage"
+      - "document\\.cookie"
+      - "VITE_[A-Z0-9_]+"
+      - "import\\.meta\\.env"
+  money:
+    match: any
+    globs:
+      - "**/*billing*"
+      - "**/*pricing*"
+      - "**/*payment*"
+      - "**/*invoice*"
+      - "**/*ledger*"
+      - "**/billing/**"
+  api-client:
+    match: any
+    globs:
+      - "src/api/**"
+      - "src/services/**"
+      - "**/openapi/**"
+      - "**/swagger/**"
+      - "src/hooks/http*"
+      - "**/queryKeys*"
+      - "**/query-keys*"
+      - "scripts/*openapi*"
+      - "scripts/*swagger*"
+
+lane_map:
+  docs-only: [docs-kb]
+  tests-only: [tests, correctness]
+  styles-only: [a11y-ux, hygiene]
+  auth: [security, correctness]
+  secrets: [security]
+  money: [security, correctness, contracts]
+  api-client: [contracts, correctness, security]
+
+# Extra lanes when any file in the cluster matches, even if the exclusive tag did not fire.
+lane_if_any:
+  tests: ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx", "e2e/**"]
+  docs-kb: ["**/*.md", "docs/**", "AGENTS.md"]
+  a11y-ux: ["**/*.tsx", "**/*.scss", "**/*.css"]
+  performance: ["src/**/*.tsx", "src/hooks/**", "src/stores/**", "src/api/**"]
+  contracts: ["**/openapi/**", "**/swagger/**", "src/api/**"]
+  other-code: ["**/*.py", "**/*.sh", "**/*.go", "**/*.json", "**/*.yaml", "**/*.yml", "**/*.toml", "scripts/**"]
+
+# Opt-out lanes applied after tag maps.
+always:
+  tests:
+    except_tags: [docs-only]
+    except_generated: true
+  docs-kb:
+    except_tags: [tests-only]
+    except_generated: true
+    require_surface: true
+  security:
+    except_tags: [docs-only, tests-only]
+    except_generated: true
+    except_tiny: true
+  performance:
+    except_tags: [docs-only, tests-only]
+    except_generated: true
+    except_tiny: true
+  a11y-ux:
+    except_tags: [docs-only, tests-only]
+    except_generated: true
+    except_tiny: true
+
+# Public / docs-relevant surface. Absence of every signal = internal-only.
+surface:
+  tags: [api-client, auth, secrets, money]
+  globs:
+    - "**/*.md"
+    - "docs/**"
+    - "AGENTS.md"
+    - "**/openapi/**"
+    - "**/swagger/**"
+    - "src/api/**"
+    - "src/features/**/routes/**"
+    - "src/config/**"
+    - "**/*.env*"
+    - "vercel.json"
+    - "vite.config.js"
+    - "vite.config.ts"
+    - "src/components/ui/**"
+  patch_regex:
+    - "import\\.meta\\.env"
+    - "VITE_[A-Z0-9_]+"
+    - "createBrowserRouter"
+    - "Route\\s"
+    - "path:\\s*['\"]"

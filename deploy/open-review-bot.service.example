@@ -1,0 +1,26 @@
+# systemd user unit for the open-review-bot polling daemon.
+# Copy to deploy/open-review-bot.service (gitignored), replace /home/youruser with your home,
+# then run deploy/install.sh.
+[Unit]
+Description=open-review-bot polling daemon
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Checkout of open-review-bot; relative paths in config/*.yml resolve against the repo root.
+WorkingDirectory=/home/youruser/open-review-bot
+# Secrets file (copy .env.example to .env and fill it in). Must exist, or the unit fails to start.
+EnvironmentFile=/home/youruser/open-review-bot/.env
+Environment=PATH=/home/youruser/.local/bin:/home/youruser/.bun/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/youruser/.bun/bin/bun run src/cli.ts daemon
+Restart=always
+RestartSec=15
+# Logs go to journald by default: journalctl --user -u open-review-bot.service -f
+# To log to a file instead, create work/ first (mkdir -p work), then uncomment:
+#StandardOutput=append:/home/youruser/open-review-bot/work/daemon.log
+#StandardError=append:/home/youruser/open-review-bot/work/daemon.log
+Nice=10
+MemoryMax=8G
+
+[Install]
+WantedBy=default.target
