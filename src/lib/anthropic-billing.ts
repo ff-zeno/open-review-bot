@@ -39,3 +39,10 @@ export function terminalProviderError(stdout: string): string | undefined {
 export function isAnthropicCreditExhaustion(stdout: string): boolean {
   return isCreditExhaustionError(latestProviderFailure(stdout)?.error);
 }
+
+/** True when the latest provider failure is an HTTP 402 or prepaid-credit exhaustion, so resumed runs retry it. */
+export function isBillingReplayInvalid(stdout: string): boolean {
+  const failure = latestProviderFailure(stdout);
+  if (!failure) return false;
+  return failure.status === 402 || isCreditExhaustionError(failure.error);
+}

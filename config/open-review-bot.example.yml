@@ -101,7 +101,7 @@ stages:
       - { model: refuseless/glm-5.3-flash-abliterated, thinking: low }
     # Optional extra finder on every lane (Anthropic API credits)
     extra_models:
-      - { model: anthropic/claude-haiku-5-5, thinking: xhigh }
+      - { model: anthropic/claude-haiku-5-5, thinking: high }
     # Optional frontier finder on high-risk clusters (Anthropic API credits); set to null to disable
     frontier:
       model: anthropic/claude-opus-5-5

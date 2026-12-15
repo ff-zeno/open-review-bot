@@ -1,9 +1,10 @@
 import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadGlobalConfig } from "../lib/config.ts";
-import { isAnthropicCreditExhaustion, terminalProviderError } from "../lib/anthropic-billing.ts";
+import { isBillingReplayInvalid, terminalProviderError } from "../lib/anthropic-billing.ts";
 import { isCreditExhaustionError } from "../lib/anthropic-credit-error.ts";
 import { callModel, type LlmCall, type LlmRequest, type LlmResult } from "../llm/client.ts";
+import { LLM_MODELS } from "../llm/models.ts";
 import { cacheGroupKey, FINDER_PREAMBLE } from "../llm/request.ts";
 import { invocationTag } from "../metrics/run-cost.ts";
 import { parseFinderText } from "./parse.ts";
@@ -104,7 +105,7 @@ export async function replayPassFromRaw(opts: {
   if (!(await f.exists())) return null;
   const stdout = await f.text();
   if (stdout.trim().length === 0) return null;
-  if (isAnthropicCreditExhaustion(stdout)) return null;
+  if (isBillingReplayInvalid(stdout)) return null;
   const extracted = extractJsonl(stdout);
   if (opts.spec.model.startsWith("anthropic/") && extracted.provider_model === opts.spec.model.replace(/^anthropic\//, "claude-code/")) {
     if (extracted.errorMessage || !extracted.text.trim()) return null;
@@ -198,6 +199,16 @@ function isBillingFailure(res: LlmResult): boolean {
   return res.stopReason === "error" && (res.status === 402 || isCreditExhaustionError(res.errorMessage ?? ""));
 }
 
+const DEFAULT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/** One step lower than `thinking` for `modelId`, or null when already at the lowest effort (or disabled). */
+export function lowerEffort(modelId: string, thinking: string | null): string | null {
+  if (thinking == null || thinking === "off") return null;
+  const efforts = LLM_MODELS[modelId]?.efforts ?? DEFAULT_EFFORTS;
+  const idx = efforts.indexOf(thinking);
+  return idx > 0 ? efforts[idx - 1]! : null;
+}
+
 function depletedClaudeCredits(req: LlmRequest, res: LlmResult): boolean {
   return (req.model === "anthropic/claude-haiku-5-5" || req.model === "anthropic/claude-opus-5-5")
     && req.model === `${res.provider}/${res.model}` && !res.timedOut && res.stopReason === "error"
@@ -255,27 +266,30 @@ export async function runPass(opts: {
   let failures = 0;
   let limited = 0;
   let subscription: LlmCall | undefined;
+  let thinking = opts.spec.thinking;
+  let activeCacheKey = cacheKey;
+  let downgraded = false;
   for (let attempt = 1; ; attempt++) {
     const request: LlmRequest = {
       model: opts.spec.model,
-      thinking: opts.spec.thinking,
+      thinking,
       prompt,
-      cacheKey,
+      cacheKey: activeCacheKey,
       signal: opts.signal,
       timeoutMs: timeoutSec * 1000,
       ...(idleLimitSec != null ? { idleTimeoutMs: idleLimitSec * 1000 } : {}),
       ...(opts.onReady ? { onMessageStart: opts.onReady } : {}),
     };
     const res = await (subscription ?? call)(request);
-    const stdout = finderTryLog(res, cacheKey);
+    const stdout = finderTryLog(res, activeCacheKey);
     // Every try keeps its own log, so a retried pass leaves evidence of each billed call. The name carries the job
     // attempt and the try, so a later job attempt never reuses an earlier call's log name. A timed-out try never
     // becomes canonical, so a resumed run reruns the pass. The canonical `<stem>.jsonl` is a copy of the latest
     // complete try (success or provider error) and is what replayPassFromRaw reuses; it is never billed evidence.
-    // A 429 is not canonical either: a resumed run calls again instead of replaying the refusal.
+    // A 429 or billing failure is not canonical either: a resumed run calls again instead of replaying the refusal.
     const tried = `${stem}.${invocationTag(opts.jobAttempt ?? 1)}.a${attempt}`;
     await Bun.write(`${res.timedOut ? `${tried}.timeout` : tried}.jsonl`, stdout);
-    rec = passFromResult(opts, res, stdout, timeoutSec, idleTimeoutSec, attempt);
+    rec = passFromResult({ spec: { ...opts.spec, thinking }, pass: opts.pass }, res, stdout, timeoutSec, idleTimeoutSec, attempt);
     if (res.provider !== "claude-code") usage = addUsage(usage, rec.usage);
     if (!subscription && opts.onCreditExhaustion && depletedClaudeCredits(request, res)
       && !opts.signal?.aborted && (opts.deadlineMs == null || Date.now() < opts.deadlineMs)) {
@@ -284,7 +298,16 @@ export async function runPass(opts: {
       opts.onReady?.();
       continue;
     }
-    if (!res.timedOut && res.stopReason !== "aborted" && res.status !== 429) await Bun.write(`${stem}.jsonl`, stdout);
+    const nextThinking = !subscription && rec.error && res.stopReason === "length" && !downgraded ? lowerEffort(opts.spec.model, thinking) : null;
+    if (!res.timedOut && res.stopReason !== "aborted" && res.status !== 429 && !isBillingFailure(res) && nextThinking == null) {
+      await Bun.write(`${stem}.jsonl`, stdout);
+    }
+    if (nextThinking != null) {
+      thinking = nextThinking;
+      activeCacheKey = cacheGroupKey(opts.spec.model, thinking, packetText);
+      downgraded = true;
+      continue;
+    }
     if (subscription || !rec.error || res.stopReason === "length" || isBillingFailure(res) || opts.signal?.aborted) break;
     if (res.status === 429) {
       limited++;
@@ -300,7 +323,7 @@ export async function runPass(opts: {
     }
     if (++failures >= 2) break;
   }
-  return { ...rec, usage, subscriptionRetry: !!subscription, ms: Math.round(performance.now() - t0), cacheKey };
+  return { ...rec, usage, subscriptionRetry: !!subscription, ms: Math.round(performance.now() - t0), cacheKey: activeCacheKey };
 }
 
 /** Billed tokens and cost of every attempt, so a retried pass is not under-counted. */
@@ -336,6 +359,10 @@ function passFromResult(
   if (res.stopReason === "aborted") return fail(`finder error: aborted on ${opts.spec.model} (attempt ${attempt})`);
   if (res.stopReason === "error") {
     const message = (res.errorMessage ?? "provider error").slice(0, 400);
+    if (isBillingFailure(res)) {
+      const provider = res.provider || modelProvider(opts.spec.model) || "provider";
+      return fail(`finder error: ${provider} credits/balance exhausted (HTTP ${res.status ?? 402}): ${message}`);
+    }
     return fail(`finder error: ${message}`);
   }
   const parsed = res.text.trim().length > 0 ? parseFinderText(res.text, opts.pass.lane, opts.spec.model) : null;

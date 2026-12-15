@@ -294,6 +294,46 @@ function clusterOnDiff(cluster: RouteCluster, diff: string): RouteCluster | null
   return { ...cluster, files };
 }
 
+/** Partition an oversized multi-file cluster into file groups that fit within `tokenBudget`. */
+function splitOversizedPayload(
+  cluster: RouteCluster,
+  payload: ClusterPayload,
+  diff: string,
+  relmap: RelatedMap,
+  candidates: Candidate[],
+  opts: { tokenBudget: number; headTree?: string; pack?: StackPack; relmapFraction?: number },
+): ClusterPayload[] {
+  const budget = Math.max(0, Math.floor(opts.tokenBudget));
+  const needsSplit = payload.tokens > budget || payload.compressed.dropped.some(d => d.reason === "budget");
+  if (budget <= 0 || !needsSplit || cluster.files.length <= 1) return [payload];
+  const fileSet = new Set(cluster.files.map(normalizeRepoPath));
+  const clusterDiff = filterPatchByPaths(diff, p => fileSet.has(normalizeRepoPath(p)));
+  const compressedTokens = new Map(payload.compressed.files.map(f => [normalizeRepoPath(f.path), f.tokens]));
+  const groups: string[][] = [];
+  let current: string[] = [];
+  let currentTokens = 0;
+  for (const rawFile of cluster.files) {
+    const file = normalizeRepoPath(rawFile);
+    const fTokens = compressedTokens.get(file) ?? estimateTokens(filterPatchByPaths(clusterDiff, p => normalizeRepoPath(p) === file));
+    if (current.length > 0 && currentTokens + fTokens > budget) {
+      groups.push(current);
+      current = [];
+      currentTokens = 0;
+    }
+    current.push(file);
+    currentTokens += fTokens;
+  }
+  if (current.length > 0) groups.push(current);
+  if (groups.length <= 1) return [payload];
+  const out: ClusterPayload[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const sub: RouteCluster = { ...cluster, id: `${cluster.id}#${i + 1}`, files: groups[i]! };
+    const p = clusterPayload(sub, diff, relmap, candidates, opts);
+    if (p) out.push(p);
+  }
+  return out.length > 0 ? out : [payload];
+}
+
 function payloadsFor(
   clusters: readonly RouteCluster[],
   diff: string,
@@ -304,7 +344,7 @@ function payloadsFor(
   const payloads: ClusterPayload[] = [];
   for (const cluster of clusters) {
     const p = clusterPayload(cluster, diff, relmap, candidates, opts);
-    if (p) payloads.push(p);
+    if (p) payloads.push(...splitOversizedPayload(cluster, p, diff, relmap, candidates, opts));
   }
   return payloads;
 }

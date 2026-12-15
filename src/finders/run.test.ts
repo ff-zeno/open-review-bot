@@ -85,7 +85,7 @@ function result(over: Partial<LlmResult> = {}): LlmResult {
   };
 }
 
-async function runWith(answers: Partial<LlmResult>[], over: { lane?: string; dir?: string; deadlineMs?: number } = {}) {
+async function runWith(answers: Partial<LlmResult>[], over: { lane?: string; dir?: string; deadlineMs?: number; model?: string; thinking?: string | null } = {}) {
   const dir = over.dir ?? await mkdtemp(join(tmpdir(), "finder-run-"));
   if (!over.dir) tmpDirs.push(dir);
   await Bun.write(join(dir, "prompts/correctness.md"), "Find correctness bugs");
@@ -95,7 +95,7 @@ async function runWith(answers: Partial<LlmResult>[], over: { lane?: string; dir
   const p: FinderPass = { ...pass, lane: over.lane ?? "correctness" };
   const waits: number[] = [];
   const sleep = async (ms: number) => { waits.push(ms); };
-  const rec = await runPass({ spec: { ...spec, model: "fake/m" }, packet, pass: p, promptDir: join(dir, "prompts"), workDir: join(dir, "work"), timeoutSec: 5, idleTimeoutSec: 1, call, sleep, deadlineMs: over.deadlineMs });
+  const rec = await runPass({ spec: { ...spec, model: over.model ?? "fake/m", thinking: over.thinking !== undefined ? over.thinking : spec.thinking }, packet, pass: p, promptDir: join(dir, "prompts"), workDir: join(dir, "work"), timeoutSec: 5, idleTimeoutSec: 1, call, sleep, deadlineMs: over.deadlineMs });
   return { rec, reqs, dir, waits };
 }
 
@@ -251,10 +251,30 @@ describe("runPass", () => {
     }
   });
 
-  test("output cap with no answer fails without retry and keeps its wording; a parseable capped answer is kept", async () => {
+  test("non-Anthropic HTTP 402 attributes the actual provider and is not replayed on resume", async () => {
+    const { rec, reqs, dir } = await runWith(
+      [{ provider: "refuseless-flux", text: "", stopReason: "error", status: 402, errorMessage: "402 Balance too low for this request. Top up to continue." }],
+      { model: "refuseless-flux/deepseek-v4.1-flash-fast" },
+    );
+    expect(reqs).toHaveLength(1);
+    expect(rec.error).toContain("refuseless-flux credits/balance exhausted (HTTP 402)");
+    expect(rec.error).not.toContain("Anthropic");
+    const retried = await runWith([{ provider: "refuseless-flux" }], { dir, model: "refuseless-flux/deepseek-v4.1-flash-fast" });
+    expect(retried.reqs).toHaveLength(1);
+    expect(retried.rec.error).toBeUndefined();
+  });
+
+  test("output cap with no answer fails without retry at lowest effort and retries once at one effort step lower otherwise", async () => {
     const capped = await runWith([{ text: "", stopReason: "length", usage: { ...result().usage, output: 50 } }]);
     expect(capped.reqs).toHaveLength(1);
     expect(capped.rec.error).toMatch(/output cap reached \(50 tokens\) without an answer/);
+    const downgraded = await runWith(
+      [{ provider: "anthropic", text: "", stopReason: "length", usage: { ...result().usage, output: 64000 } }, { provider: "anthropic" }],
+      { model: "anthropic/claude-haiku-5-5", thinking: "high" },
+    );
+    expect(downgraded.reqs.map(r => r.thinking)).toEqual(["high", "medium"]);
+    expect(downgraded.rec.error).toBeUndefined();
+    expect(downgraded.rec.thinking).toBe("medium");
     const kept = await runWith([{ stopReason: "length" }]);
     expect(kept.reqs).toHaveLength(1);
     expect(kept.rec.error).toBeUndefined();

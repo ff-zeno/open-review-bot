@@ -503,4 +503,26 @@ describe("buildPackets", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("splits an oversized multi-file cluster into sub-clusters within clusterBudget", async () => {
+    const bigLine = "x".repeat(600);
+    const files = ["pkg/a.go", "pkg/b.go", "pkg/c.go", "pkg/d.go"];
+    const body = Array.from({ length: 12 }, (_, i) => `+v${i} := "${bigLine}"`).join("\n");
+    const diff = files
+      .map(f => `diff --git a/${f} b/${f}\nindex 111..222 100644\n--- a/${f}\n+++ b/${f}\n@@ -1,1 +1,13 @@\n keep\n${body}\n`)
+      .join("");
+    const built = await buildPackets({
+      diff,
+      clusterBudget: 3_000,
+      packetBudget: 3_000,
+      plan: { clusters: [cluster({ id: "pkg", files, lanes: ["correctness"] })] },
+      relmap: {},
+    });
+    expect(built.packets.length).toBeGreaterThan(1);
+    const packedFiles = built.packets.flatMap(p => p.clusters.flatMap(c => c.files)).sort();
+    expect(packedFiles).toEqual(files);
+    for (const p of built.packets) {
+      expect(p.tokens).toBeLessThanOrEqual(3_000);
+    }
+  });
 });
