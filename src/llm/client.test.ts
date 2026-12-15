@@ -53,7 +53,7 @@ describe("callModel", () => {
   test("Anthropic stream: text, message_start readiness, cached and uncached counts and cost", async () => {
     let started = 0;
     const seen: { url?: string; headers?: Record<string, string>; body?: string } = {};
-    const res = await callModel(req("anthropic-credits/claude-haiku-5-5", { thinking: "high", onMessageStart: () => started++ }), { fetch: fakeFetch(ANTHROPIC_STREAM, { status: 200 }, seen), env });
+    const res = await callModel(req("anthropic-credits/claude-haiku-5-5", { thinking: "high", onPrefixReady: () => started++ }), { fetch: fakeFetch(ANTHROPIC_STREAM, { status: 200 }, seen), env });
     expect(seen.url).toBe("https://api.anthropic.com/v1/messages");
     expect(seen.headers?.["anthropic-version"]).toBe("2023-06-01");
     expect(started).toBe(1);
@@ -71,6 +71,23 @@ describe("callModel", () => {
     expect(res).toMatchObject({ provider: "refuseless-flux", model: "glm-5.3-flash-abliterated", text: "{\"findings\":[]}", stopReason: "stop" });
     expect(res.usage).toMatchObject({ input: 1000, cacheRead: 4000, cacheWrite: 0, output: 200 });
     expect(res.usage.cost.total).toBeCloseTo((1000 * 0.12 + 4000 * 0.025 + 200 * 0.5) / 1e6, 12);
+  });
+
+  test("OpenAI-compatible stream: prefix ready fires once, on the first generated token, not on an empty role chunk", async () => {
+    const stream = sseBody([
+      { id: "chatcmpl-2", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] },
+      { id: "chatcmpl-2", object: "chat.completion.chunk", choices: [{ index: 0, delta: { reasoning_content: "hm" }, finish_reason: null }] },
+      { id: "chatcmpl-2", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: "{}" }, finish_reason: "stop" }] },
+      "[DONE]",
+    ]);
+    const events: string[] = [];
+    const res = await callModel(req("refuseless-flux/glm-5.3-flash-abliterated", { onPrefixReady: () => events.push("ready") }), { fetch: fakeFetch(stream), env });
+    expect(res.stopReason).toBe("stop");
+    expect(events).toEqual(["ready"]);
+    const early = sseBody([{ id: "c", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: "stop" }] }, "[DONE]"]);
+    let fired = 0;
+    await callModel(req("refuseless-flux/glm-5.3-flash-abliterated", { onPrefixReady: () => fired++ }), { fetch: fakeFetch(early), env });
+    expect(fired).toBe(0);
   });
 
   test("max_tokens maps to length", async () => {

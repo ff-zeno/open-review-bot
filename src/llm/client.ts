@@ -12,8 +12,11 @@ export type LlmRequest = {
   timeoutMs: number;
   /** Abort when the stream sends no bytes this long; unset disables it. */
   idleTimeoutMs?: number;
-  /** Anthropic `message_start`: the provider can serve this prefix from cache. */
-  onMessageStart?: () => void;
+  /**
+   * Called once when the provider has read the whole prompt, so it can serve this prefix from cache: Anthropic
+   * `message_start`, or the first non-empty delta of an OpenAI-compatible stream (sent only after prefill).
+   */
+  onPrefixReady?: () => void;
 };
 
 export type LlmResult = {
@@ -117,7 +120,7 @@ function anthropicEvent(state: StreamState, ev: Record<string, any>, onStart: ((
   }
 }
 
-function openaiEvent(state: StreamState, ev: Record<string, any>): void {
+function openaiEvent(state: StreamState, ev: Record<string, any>, onReady: (() => void) | undefined): void {
   if (ev.error) {
     state.stop = "error";
     state.error = errorText(ev.error);
@@ -125,6 +128,9 @@ function openaiEvent(state: StreamState, ev: Record<string, any>): void {
   }
   if (typeof ev.id === "string") state.responseId ??= ev.id;
   const choice = ev.choices?.[0];
+  // A gateway may send an empty role chunk before prefill ends; the first generated token comes after it.
+  const delta = choice?.delta;
+  if (delta?.content || delta?.reasoning_content || delta?.tool_calls?.length) onReady?.();
   if (typeof choice?.delta?.content === "string") state.text += choice.delta.content;
   if (choice?.finish_reason === "length") state.stop = "length";
   else if (typeof choice?.finish_reason === "string") state.stop = "stop";
@@ -163,6 +169,12 @@ export const callModel: LlmCall = async (req, deps = {}) => {
     return done();
   }
   const body = JSON.stringify(requestBody(model, req.thinking, req.prompt, req.cacheKey));
+  let readyFired = false;
+  const onReady = req.onPrefixReady && (() => {
+    if (readyFired) return;
+    readyFired = true;
+    req.onPrefixReady!();
+  });
   const ctl = new AbortController();
   let why: "timeout" | "stall" | "signal" | null = null;
   const abort = (reason: typeof why) => { why ??= reason; ctl.abort(); };
@@ -196,8 +208,8 @@ export const callModel: LlmCall = async (req, deps = {}) => {
       if (data === "[DONE]") continue;
       let ev: Record<string, any>;
       try { ev = JSON.parse(data); } catch { continue; }
-      if (model.api === "anthropic") anthropicEvent(state, ev, req.onMessageStart);
-      else openaiEvent(state, ev);
+      if (model.api === "anthropic") anthropicEvent(state, ev, onReady);
+      else openaiEvent(state, ev, onReady);
     }
     if (state.stop === "error" && !state.error) state.error = "stream ended without a stop reason";
     return done();

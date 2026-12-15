@@ -5,7 +5,7 @@ export type ScheduledPass<T> = {
   tokens: number;
   /** Cache group key (`cacheGroupKey`). Passes of one group share a primed prefix; absent = a group of its own. */
   group?: string;
-  /** `ready()` tells the scheduler the provider can serve this pass's prefix from cache (Anthropic `message_start`). */
+  /** `ready()` tells the scheduler the provider can serve this pass's prefix from cache (`LlmRequest.onPrefixReady`). */
   run: (ctx: { ready: () => void }) => Promise<T>;
 };
 
@@ -21,16 +21,18 @@ export type ScheduledResult<T> = {
 
 /** When a group's siblings may start, measured from the primer (plan Phase 1). */
 export type Readiness =
-  | { kind: "message_start"; fallbackMs: number }
-  | { kind: "after_start"; ms: number }
-  | { kind: "primer_end" };
+  | { kind: "prefix_ready"; fallbackMs: number }
+  | { kind: "after_start"; ms: number };
 
-/** Anthropic: primer's `message_start` (fallback 20 s); GLM on Refuseless: 10 s after start; DeepSeek: primer end. */
+/**
+ * Siblings start when the primer's prompt is fully read (`ready()`: Anthropic `message_start`, Refuseless first token),
+ * or at the fallback if that never comes. A fixed delay after the primer starts let GLM siblings arrive mid-prefill and
+ * read little or nothing; waiting for the primer to end costs its whole output time.
+ */
 export function defaultReadiness(model: string): Readiness {
-  const lower = model.toLowerCase();
-  if (modelProvider(model) === "anthropic") return { kind: "message_start", fallbackMs: 20_000 };
-  if (lower.includes("glm")) return { kind: "after_start", ms: 10_000 };
-  if (lower.includes("deepseek")) return { kind: "primer_end" };
+  const provider = modelProvider(model);
+  if (provider === "anthropic") return { kind: "prefix_ready", fallbackMs: 20_000 };
+  if (provider === "refuseless") return { kind: "prefix_ready", fallbackMs: 60_000 };
   return { kind: "after_start", ms: 0 };
 }
 
@@ -162,9 +164,8 @@ export async function runScheduledPasses<T>(opts: {
         let ready = () => {};
         if (primer && group) {
           const rule = readinessOf(item.model);
-          ready = rule.kind === "message_start" ? group.release : () => {};
-          const delay = rule.kind === "message_start" ? rule.fallbackMs : rule.kind === "after_start" ? rule.ms : null;
-          if (delay != null) timer = setTimeout(group.release, delay);
+          ready = rule.kind === "prefix_ready" ? group.release : () => {};
+          timer = setTimeout(group.release, rule.kind === "prefix_ready" ? rule.fallbackMs : rule.ms);
         }
         try {
           const result = await item.run({ ready });

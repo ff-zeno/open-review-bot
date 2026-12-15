@@ -266,7 +266,7 @@ export async function runFinderEnsemble(opts: {
     return {
       model: job.pick.model,
       tokens: job.packet.tokens,
-      group: cacheGroupKey(spec.model, spec.thinking, renderPacket(job.packet, job.pass.cluster_ids)),
+      group: cacheGroupKey(spec.model, spec.thinking, renderPacket(job.packet)),
       run: async ({ ready }) => {
         opts.signal?.throwIfAborted();
         const rec = await runPass({
@@ -307,7 +307,7 @@ export async function runFinderEnsemble(opts: {
       items.push({
         model: spec.model,
         tokens: source.tokens,
-        group: cacheGroupKey(spec.model, spec.thinking, renderPacket(packet, selectedPass.cluster_ids)),
+        group: cacheGroupKey(spec.model, spec.thinking, renderPacket(packet)),
         run: async ({ ready }) => {
           opts.signal?.throwIfAborted();
           return runPass({

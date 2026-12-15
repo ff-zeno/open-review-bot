@@ -66,13 +66,11 @@ export function renderCluster(cluster: ClusterPayload): string {
 }
 
 /**
- * The packet body for one pass: only the clusters in `clusterIds`, with no lane-specific text. Lanes that keep the
- * same clusters of a packet get byte-identical text, so the prompt prefix up to the end of the packet is shared and
- * provider prompt caches hit on every lane after the first. Lane instructions go after the packet (see runPass).
+ * The packet body shared by every lane: all of its clusters, with no lane-specific text. Every lane of a packet gets
+ * byte-identical text, so the prompt prefix up to the end of the packet is shared and provider prompt caches hit on
+ * every lane after the first. A lane's own clusters and instructions go after the packet (see runPass).
  */
-export function renderPacket(packet: Packet, clusterIds: readonly string[]): string {
-  const wanted = new Set(clusterIds);
-  const clusters = packet.clusters.filter(c => wanted.has(c.id));
-  const body = clusters.map(renderCluster).join("\n\n");
+export function renderPacket(packet: Packet): string {
+  const body = packet.clusters.map(renderCluster).join("\n\n");
   return [`# Finder packet ${packet.id}`, "", "Context is complete. You have no tools. Review only this packet.", "", body].join("\n");
 }

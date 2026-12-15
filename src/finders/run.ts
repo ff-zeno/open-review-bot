@@ -164,8 +164,15 @@ export function rateLimitWaitMs(n: number, retryAfterMs?: number, random: () => 
   return Math.round(base * (0.8 + 0.4 * random()));
 }
 
-export function finderInstruction(pass: FinderPass): string {
-  return `Review packet ${pass.packet_id} for the ${pass.lane} lane. Return only the JSON object for lane "${pass.lane}": {lane, model, approve, findings[]}. At most 12 findings.`;
+/**
+ * Lane instruction, sent after the shared packet. Every lane gets the whole packet so its text, and the cached prefix,
+ * is the same for every lane; a lane routed to only some clusters is told which ones here.
+ */
+export function finderInstruction(pass: FinderPass, packet: Packet): string {
+  const subset = pass.cluster_ids.length < packet.clusters.length
+    ? ` Review only clusters ${pass.cluster_ids.join(", ")}; the other clusters are context, report nothing in them.`
+    : "";
+  return `Review packet ${pass.packet_id} for the ${pass.lane} lane.${subset} Return only the JSON object for lane "${pass.lane}": {lane, model, approve, findings[]}. At most 12 findings.`;
 }
 
 /**
@@ -237,7 +244,7 @@ export async function runPass(opts: {
   /** Test seam: the model call. */
   call?: LlmCall;
   onCreditExhaustion?: LlmCall;
-  /** Called when the provider can serve this pass's prefix from cache (Anthropic `message_start`). */
+  /** Called when the provider can serve this pass's prefix from cache. */
   onReady?: () => void;
   /** Job attempt that makes these calls; stamped into every try log so spend is attributed to the invocation. */
   jobAttempt?: number;
@@ -246,7 +253,7 @@ export async function runPass(opts: {
   /** Test seam: the 429 wait. */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<FinderPassResult> {
-  const packetText = renderPacket(opts.packet, opts.pass.cluster_ids);
+  const packetText = renderPacket(opts.packet);
   const cacheKey = cacheGroupKey(opts.spec.model, opts.spec.thinking, packetText);
   const existing = await replayPassFromRaw({ spec: opts.spec, pass: opts.pass, workDir: opts.workDir });
   if (existing) return { ...existing, skipped: true, cacheKey };
@@ -257,7 +264,7 @@ export async function runPass(opts: {
   const idleTimeoutSec = opts.idleTimeoutSec ?? (await loadGlobalConfig()).stages?.finders.idle_timeout_s ?? FINDER_IDLE_TIMEOUT_S;
   // Claude hides its thinking, so a healthy Claude pass can stream nothing for minutes; only the total cap applies.
   const idleLimitSec = modelProvider(opts.spec.model) === "anthropic" ? undefined : idleTimeoutSec;
-  const prompt = { system: FINDER_PREAMBLE, packet: packetText, suffix: `${laneText.trimEnd()}\n\n${finderInstruction(opts.pass)}` };
+  const prompt = { system: FINDER_PREAMBLE, packet: packetText, suffix: `${laneText.trimEnd()}\n\n${finderInstruction(opts.pass, opts.packet)}` };
   const call = opts.call ?? callModel;
   const t0 = performance.now();
   let rec!: PassRecord & { usage: Usage | null; stdout: string };
@@ -278,7 +285,7 @@ export async function runPass(opts: {
       signal: opts.signal,
       timeoutMs: timeoutSec * 1000,
       ...(idleLimitSec != null ? { idleTimeoutMs: idleLimitSec * 1000 } : {}),
-      ...(opts.onReady ? { onMessageStart: opts.onReady } : {}),
+      ...(opts.onReady ? { onPrefixReady: opts.onReady } : {}),
     };
     const res = await (subscription ?? call)(request);
     const stdout = finderTryLog(res, activeCacheKey);

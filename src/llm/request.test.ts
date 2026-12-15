@@ -65,6 +65,7 @@ describe("cache markers", () => {
       messages: [{ role: string; content: string }, { content: { text: string }[] }];
     };
     expect(body.prompt_cache_key).toBe(key);
+    expect(requestBody(llmModel("refuseless-flux/deepseek-v4.1-flash-fast"), "low", lane("correctness"), "")).not.toHaveProperty("prompt_cache_key");
     expect(body.reasoning_effort).toBe("low");
     expect(body.messages[0]).toEqual({ role: "system", content: FINDER_PREAMBLE });
     expect(body.messages[1].content.map(c => c.text)).toEqual([packet, lane("correctness").suffix]);

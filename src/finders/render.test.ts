@@ -20,19 +20,19 @@ function cluster(id: string, lanes: string[]): ClusterPayload {
 }
 
 describe("renderPacket", () => {
-  test("includes only the kept clusters, plus their static hints", () => {
+  test("includes every cluster with its static hints, whichever lanes it routes to", () => {
     const packet: Packet = {
       id: "p0",
       tokens: 20,
       lanes: ["correctness", "security"],
-      clusters: [cluster("keep", ["correctness"]), cluster("skip", ["security"])],
+      clusters: [cluster("a", ["correctness"]), cluster("b", ["security"])],
     };
-    const text = renderPacket(packet, ["keep"]);
-    expect(text).toContain("Cluster keep");
-    expect(text).toContain("+keep");
-    expect(text).toContain("hint-keep");
+    const text = renderPacket(packet);
+    for (const id of ["a", "b"]) {
+      expect(text).toContain(`Cluster ${id}`);
+      expect(text).toContain(`+${id}`);
+      expect(text).toContain(`hint-${id}`);
+    }
     expect(text).toContain("already candidates");
-    expect(text).not.toContain("Cluster skip");
-    expect(text).not.toContain("hint-skip");
   });
 });

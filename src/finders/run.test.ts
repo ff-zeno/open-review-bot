@@ -100,6 +100,25 @@ async function runWith(answers: Partial<LlmResult>[], over: { lane?: string; dir
 }
 
 describe("runPass", () => {
+  test("lanes routed to different clusters of one packet send the same packet prefix and cache key", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "finder-shared-"));
+    tmpDirs.push(dir);
+    await Bun.write(join(dir, "prompts/correctness.md"), "Find correctness bugs");
+    await Bun.write(join(dir, "prompts/security.md"), "Find security bugs");
+    const docs = { ...cluster, id: "docs", files: ["README.md"], lanes: ["correctness"] };
+    const mixed = { ...packet, clusters: [cluster, docs] } as unknown as Packet;
+    const reqs: LlmRequest[] = [];
+    const call: LlmCall = async req => { reqs.push(req); return result(); };
+    const run = (lane: string, cluster_ids: string[]) => runPass({ spec: { ...spec, model: "fake/m" }, packet: mixed, pass: { packet_id: "p0", lane, cluster_ids }, promptDir: join(dir, "prompts"), workDir: join(dir, "work"), timeoutSec: 5, call });
+    const all = await run("correctness", ["docs", "pkg"]);
+    const some = await run("security", ["pkg"]);
+    expect(reqs[1]!.prompt.packet).toBe(reqs[0]!.prompt.packet);
+    expect(reqs[0]!.prompt.packet).toContain("README.md");
+    expect(some.cacheKey).toBe(all.cacheKey);
+    expect(reqs[1]!.prompt.suffix).toContain("Review only clusters pkg;");
+    expect(reqs[0]!.prompt.suffix).not.toContain("Review only clusters");
+  });
+
   test("a stalled attempt is retried once; two stalls become an error lane with both tries logged", async () => {
     const stall = { text: "", stopReason: "aborted" as const, timedOut: true, stalled: true };
     const { rec, reqs, dir } = await runWith([stall, stall]);

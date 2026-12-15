@@ -442,7 +442,7 @@ describe("buildPackets", () => {
       repo: { name: "acme/demo", pack: "go", deny_paths: ["internal/vault/**"] } as never,
       plan: { clusters: [cluster({ id: "pkg", files: ["pkg/a.go"], lanes: ["correctness"] })] },
     });
-    const rendered = renderPacket(built.packets[0]!, ["pkg"]);
+    const rendered = renderPacket(built.packets[0]!);
     expect(rendered).not.toContain("secrets/caller.go");
     expect(rendered).not.toContain("secretCaller()");
     expect(rendered).not.toContain("internal/vault/token.go");
@@ -494,7 +494,7 @@ describe("buildPackets", () => {
         relmap,
         plan: { clusters: [cluster({ id: "pkg", files: ["pkg/a.go"], lanes: ["correctness"] })] },
       });
-      const rendered = renderPacket(built.packets[0]!, ["pkg"]);
+      const rendered = renderPacket(built.packets[0]!);
       expect(rendered).not.toContain(awsKey);
       expect(rendered).not.toContain(slackToken);
       expect(rendered).toContain("[REDACTED:aws-access-token]");

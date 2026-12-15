@@ -59,7 +59,7 @@ export function openaiBody(model: LlmModel, thinking: string | null, prompt: Fin
     store: false,
     max_completion_tokens: model.requestMaxTokens,
     ...(effort ? { reasoning_effort: effort } : {}),
-    prompt_cache_key: cacheKey,
+    ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
     messages: [
       { role: "system", content: prompt.system },
       { role: "user", content: [{ type: "text", text: prompt.packet }, { type: "text", text: prompt.suffix }] },

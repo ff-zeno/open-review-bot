@@ -100,7 +100,7 @@ test('a sibling reading under half its prefix from cache logs a cache warning', 
   stages.models = [{ model: 'anthropic-credits/claude-haiku-5-5', thinking: 'high' }];
   let n = 0;
   const call: LlmCall = async req => {
-    req.onMessageStart?.();
+    req.onPrefixReady?.();
     const res = answer(req.model, JSON.stringify({findings:[]}));
     res.usage = n++ === 0 ? { ...res.usage, cacheWrite: 4000 } : { ...res.usage, cacheRead: 1000 };
     return res;

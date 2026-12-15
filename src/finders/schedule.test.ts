@@ -145,7 +145,34 @@ describe("cache groups", () => {
     expect((await done).primers).toEqual(new Set([0]));
   });
 
-  test("a failed primer releases its siblings; primer_end readiness waits for the primer", async () => {
+  test("Refuseless siblings wait for the primer's first token", async () => {
+    const events: string[] = [];
+    const hold = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const siblingStarted = Promise.withResolvers<void>();
+    let ready = () => {};
+    const done = runScheduledPasses({
+      items: ["primer", "sibling"].map(name => ({
+        model: "refuseless/deepseek-v4.1-flash-fast", tokens: 1, group: "g",
+        run: async (ctx: { ready: () => void }) => {
+          events.push(name);
+          if (name === "primer") { ready = ctx.ready; started.resolve(); await hold.promise; }
+          else siblingStarted.resolve();
+          return name;
+        },
+      })),
+      providerConcurrency: {}, providerLimiters: new Map(),
+    });
+    await started.promise;
+    expect(events).toEqual(["primer"]);
+    ready();
+    await siblingStarted.promise;
+    expect(events).toEqual(["primer", "sibling"]);
+    hold.resolve();
+    await done;
+  });
+
+  test("a primer that never reports ready holds its siblings until it fails, then releases them", async () => {
     const events: string[] = [];
     const result = await runScheduledPasses({
       items: ["primer", "sibling"].map(name => ({
