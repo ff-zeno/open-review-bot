@@ -15,7 +15,7 @@ import {
   type DeadcodeHit,
 } from "./deadcode.ts";
 import { candidatesFromOpenGrep } from "./opengrep.ts";
-import { pool } from "../finders/run.ts";
+import { ProcessLimiter } from "../lib/omp-limit.ts";
 
 export type RunStaticOpts = {
   root: string;
@@ -29,15 +29,13 @@ export type RunStaticOpts = {
   baseSha?: string | null;
   /** Defaults to <root>/.cache/open-review-bot/static. */
   cacheDir?: string;
-  /** Max deadcode processes in flight across base and head; defaults to DEADCODE_CONCURRENCY_DEFAULT. */
-  deadcodeConcurrency?: number;
   /** Wall-clock timeout in seconds for opengrep and deadcode; defaults to STATIC_CMD_TIMEOUT_S. */
   timeoutSec?: number;
   /** Abort kills running opengrep/deadcode children the same way a timeout does. */
   signal?: AbortSignal;
 };
 
-export const DEADCODE_CONCURRENCY_DEFAULT = 2;
+const deadcodeLimiter = new ProcessLimiter(1);
 export const STATIC_CMD_TIMEOUT_S = 300;
 const STATIC_MEMORY_MAX_MB = 2048;
 const DEADCODE_ENV = { GOMEMLIMIT: "1536MiB", GOMAXPROCS: "2", GOFLAGS: "-p=2" };
@@ -178,15 +176,14 @@ async function runDeadcode(
         ? { dir: cacheDir, baseSha: treeSha, version }
         : null;
     const timeoutSec = opts.timeoutSec ?? STATIC_CMD_TIMEOUT_S;
-    // One bounded pool across both trees: each deadcode run builds whole-module SSA (GBs), and an
-    // unbounded fan-out over 6 modules x 2 trees was OOM-killed (exit 137) under a 10 GB cap.
+    // deadcodeCached waits on the shared limiter, so these run one at a time across all reviews.
     const jobs = modules.flatMap(mod => [
       { tree: opts.headDir, mod, side: "head" as const, cache: null },
       { tree: opts.baseDir!, mod, side: "base" as const, cache: baseCache },
     ]);
-    const hits = await pool(jobs, opts.deadcodeConcurrency ?? DEADCODE_CONCURRENCY_DEFAULT, job =>
+    const hits = await Promise.all(jobs.map(job =>
       deadcodeCached(bin, job.tree, job.mod, errors, job.side, job.cache, timeoutSec, opts.signal),
-    );
+    ));
     // A failed base run leaves nothing to subtract, so every head hit would look new: drop the module.
     const baseHits: DeadcodeHit[] = [];
     const headHits: DeadcodeHit[] = [];
@@ -235,25 +232,36 @@ async function deadcodeCached(
   timeoutSec: number,
   signal?: AbortSignal,
 ): Promise<DeadcodeHit[] | null> {
-  const cacheFile = cache ? join(cache.dir, `deadcode-${cache.baseSha}-${mod.replaceAll("/", "_")}-${cache.version}.json`) : null;
-  if (cacheFile) {
-    const f = Bun.file(cacheFile);
-    if (await f.exists()) {
-      try {
-        return (await f.json()) as DeadcodeHit[];
-      } catch {
-        // corrupt cache entry: recompute below
+  // The timeout starts only after the permit, inside spawnGroup. Checking the cache under the permit lets a
+  // review queued behind another on the same base reuse that run instead of repeating it.
+  const release = await deadcodeLimiter.acquire(signal);
+  if (!release) {
+    errors.push(`deadcode ${side} ${mod}: aborted`);
+    return null;
+  }
+  try {
+    const cacheFile = cache ? join(cache.dir, `deadcode-${cache.baseSha}-${mod.replaceAll("/", "_")}-${cache.version}.json`) : null;
+    if (cacheFile) {
+      const f = Bun.file(cacheFile);
+      if (await f.exists()) {
+        try {
+          return (await f.json()) as DeadcodeHit[];
+        } catch {
+          // corrupt cache entry: recompute below
+        }
       }
     }
+    const hits = await deadcodeModule(bin, tree, mod, errors, side, timeoutSec, signal);
+    if (hits && cache && cacheFile) {
+      await mkdir(cache.dir, { recursive: true });
+      const tmp = `${cacheFile}.${process.pid}.tmp`;
+      await Bun.write(tmp, JSON.stringify(hits));
+      await rename(tmp, cacheFile);
+    }
+    return hits;
+  } finally {
+    release();
   }
-  const hits = await deadcodeModule(bin, tree, mod, errors, side, timeoutSec, signal);
-  if (hits && cache && cacheFile) {
-    await mkdir(cache.dir, { recursive: true });
-    const tmp = `${cacheFile}.${process.pid}.tmp`;
-    await Bun.write(tmp, JSON.stringify(hits));
-    await rename(tmp, cacheFile);
-  }
-  return hits;
 }
 
 /** Hits for one module, or null when the run failed (failures are never cached). */

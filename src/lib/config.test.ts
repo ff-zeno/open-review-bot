@@ -254,6 +254,14 @@ test("claude code API key option accepts booleans and rejects other values", asy
   await expect(loadGlobalConfig(root)).rejects.toThrow("runner.claude_code.use_api_key must be a boolean");
 });
 
+test("tool memory limit defaults and validates MiB", async () => {
+  expect((await loadGlobalConfig(await writeGlobal(globalYaml(STAGES_OK)))).tool_memory_max_mb).toBe(5120);
+  expect((await loadGlobalConfig(await writeGlobal(globalYaml(`tool_memory_max_mb: 3072\n` + STAGES_OK)))).tool_memory_max_mb).toBe(3072);
+  for (const value of ["0", "-1", "1.5", '"large"', "1048577"]) {
+    await expect(loadGlobalConfig(await writeGlobal(globalYaml(`tool_memory_max_mb: ` + value + "\n" + STAGES_OK)))).rejects.toThrow("tool_memory_max_mb");
+  }
+});
+
 // case: RECIPE-002
 test("older configs never opt into subscription billing and ambiguous settings are rejected", async () => {
   const original = await loadGlobalConfig(await writeGlobal(globalYaml(STAGES_OK)));

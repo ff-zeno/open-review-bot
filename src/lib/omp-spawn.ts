@@ -1,9 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { loadGlobalConfig } from "./config.ts";
 
 /** SIGTERM to SIGKILL grace for a stopped process group. */
 const KILL_GRACE_MS = 10_000;
 /** After SIGKILL, how long to keep waiting on pipes a grandchild that escaped the group may still hold. */
 const PIPE_GRACE_MS = 2_000;
+/** Memory-scoped children share this total cap in addition to their per-scope caps. */
+export const TOOL_SLICE = "orb-tools.slice";
+const DEFAULT_TOOL_MEMORY_MAX_MB = 5120;
+let configuredToolMemory: Promise<number> | undefined;
+let cappedSlice: string | undefined;
 
 const liveGroups = new Set<number>();
 const liveScopes = new Set<string>();
@@ -21,7 +27,8 @@ function signalGroup(pgid: number, signal: NodeJS.Signals) {
 
 function scopeCgroupPath(unit: string): string {
   const uid = process.getuid?.() ?? 0;
-  return `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/app.slice/${unit}`;
+  // systemd nests orb-tools.slice under orb.slice.
+  return `/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service/orb.slice/${TOOL_SLICE}/${unit}`;
 }
 
 function killCgroup(unit: string) {
@@ -94,16 +101,25 @@ function detectMemoryHardware(): { ok: true } | { ok: false; reason: string } {
 }
 
 /** systemd-run --user needs the child's bus env; do not assume `/run/user` when XDG_RUNTIME_DIR is unset. */
-function detectMemoryScope(env: Record<string, string | undefined>): { ok: true } | { ok: false; reason: string } {
+function detectMemoryScope(env: Record<string, string | undefined>, memoryMaxMB = DEFAULT_TOOL_MEMORY_MAX_MB): { ok: true } | { ok: false; reason: string } {
   const hardware = detectMemoryHardware();
   if (!hardware.ok) return hardware;
   const runtimeDir = env.XDG_RUNTIME_DIR;
   if (runtimeDir) {
-    if (existsSync(`${runtimeDir}/bus`) || existsSync(`${runtimeDir}/systemd/private`)) return { ok: true };
-    return { ok: false, reason: `no systemd user manager at ${runtimeDir}` };
+    if (!existsSync(`${runtimeDir}/bus`) && !existsSync(`${runtimeDir}/systemd/private`)) return { ok: false, reason: `no systemd user manager at ${runtimeDir}` };
+  } else if (!env.DBUS_SESSION_BUS_ADDRESS) {
+    return { ok: false, reason: "no XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS in child environment" };
   }
-  if (env.DBUS_SESSION_BUS_ADDRESS) return { ok: true };
-  return { ok: false, reason: "no XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS in child environment" };
+  const key = `${runtimeDir ?? ""}:${env.DBUS_SESSION_BUS_ADDRESS ?? ""}:${memoryMaxMB}`;
+  if (cappedSlice !== key) {
+    const slice = Bun.spawnSync(
+      ["systemctl", "--user", "set-property", "--runtime", TOOL_SLICE, `MemoryMax=${memoryMaxMB}M`, "MemorySwapMax=0"],
+      { env, stdout: "ignore", stderr: "pipe" },
+    );
+    if (slice.exitCode !== 0) return { ok: false, reason: `cannot cap ${TOOL_SLICE}: ${slice.stderr.toString().trim()}` };
+    cappedSlice = key;
+  }
+  return { ok: true };
 }
 
 export function memoryScopeAvailable(): boolean {
@@ -150,7 +166,8 @@ export async function spawnGroup(
     ? Object.fromEntries(Object.entries(opts.env ?? {}).filter((entry): entry is [string, string] => entry[1] !== undefined))
     : (opts.env ? { ...process.env, ...opts.env } : undefined);
   if (opts.memoryMaxMB != null && opts.memoryMaxMB > 0) {
-    const detect = detectMemoryScope(env ?? process.env);
+    configuredToolMemory ??= loadGlobalConfig().then(cfg => cfg.tool_memory_max_mb ?? DEFAULT_TOOL_MEMORY_MAX_MB);
+    const detect = detectMemoryScope(env ?? process.env, await configuredToolMemory);
     if (detect.ok) {
       unit = `flux-spawn-${process.pid}-${++scopeSeq}.scope`;
       argv = [
@@ -160,6 +177,7 @@ export async function spawnGroup(
         "--quiet",
         "--collect",
         `--unit=${unit}`,
+        `--slice=${TOOL_SLICE}`,
         "-p",
         `MemoryMax=${Math.floor(opts.memoryMaxMB)}M`,
         "-p",

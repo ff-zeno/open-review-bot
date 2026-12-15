@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { memoryScopeAvailable, spawnGroup } from "./omp-spawn.ts";
+import { loadGlobalConfig } from "./config.ts";
+import { memoryScopeAvailable, spawnGroup, TOOL_SLICE } from "./omp-spawn.ts";
 
 const dirs: string[] = [];
 // These integration tests exercise real OS signals and the production grace
@@ -131,6 +132,15 @@ test.skipIf(!memoryScopeAvailable())("a 100M scope kills a 400MB allocator and t
   });
   expect(listed.stdout.toString().trim()).toBe("");
 }, 25000);
+
+test.skipIf(!memoryScopeAvailable())("memory-scoped children run inside the shared capped tool slice", async () => {
+  const result = await spawnGroup(["cat", "/proc/self/cgroup"], { cwd: process.cwd(), timeoutSec: 10, memoryMaxMB: 256 });
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain(`/orb.slice/${TOOL_SLICE}/flux-spawn-${process.pid}-`);
+  const shown = Bun.spawnSync(["systemctl", "--user", "show", TOOL_SLICE, "-p", "MemoryMax", "-p", "MemorySwapMax"], { stdout: "pipe" });
+  const maxMB = (await loadGlobalConfig()).tool_memory_max_mb ?? 5120;
+  expect(shown.stdout.toString()).toBe(`MemoryMax=${maxMB * 1024 * 1024}\nMemorySwapMax=0\n`);
+});
 
 test("timeout kills a memory-scoped child that ignores SIGTERM", async () => {
   const dir = await temp();

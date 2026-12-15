@@ -32,6 +32,7 @@ runner:
 
 concurrency: 2              # PR jobs at once
 omp_process_limit: 8        # daemon-wide cap on concurrent child agent processes
+tool_memory_max_mb: 5120    # shared systemd slice cap for memory-scoped tools, in MiB
 poll_interval_s: 60
 
 # auto_review: false -> reviews start only on request (remote CLI/API submit or an @mention comment).

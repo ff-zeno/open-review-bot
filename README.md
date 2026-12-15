@@ -120,6 +120,8 @@ cp config/models.example.yml config/models.local.yml
 2. Keep `mode: shadow` in `config/open-review-bot.yml` while testing. Triage and routing require `OPENAI_API_KEY` by default. To skip OpenAI, set `stages.triage.enabled: false` and `stages.route.model: rules`. Rules alone do not score criticality for Opus.
 3. Start with a trusted test PR. Shadow mode prevents GitHub posts but still sends review inputs to providers and can incur charges. To use only Refuseless for finders, set `stages.finders.extra_models: []` and `stages.finders.frontier: null`.
 
+   Set `tool_memory_max_mb` to cap the shared systemd slice for memory-scoped tools in MiB (default 5120). If the user manager or memory controller is unavailable, tools run without this cap and the bot logs a warning. Deadcode runs one process at a time across reviews.
+
    Enqueue the PR and note the job ID. Start the worker without GitHub polling:
 
    ```bash

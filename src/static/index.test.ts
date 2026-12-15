@@ -20,6 +20,7 @@ if [ -f "$PWD/FAIL" ]; then echo boom >&2; exit 3; fi
 if [ -f "$PWD/OOM" ]; then exit 137; fi
 if [ "$GOMAXPROCS" != 2 ] || [ "$GOMEMLIMIT" != 1536MiB ]; then echo "deadcode env missing" >&2; exit 3; fi
 if [ -f "$PWD/HANG" ]; then sleep 60; fi
+if [ -f "$PWD/../../TRACE" ]; then echo start >> "$PWD/../../trace.log"; sleep 0.3; echo end >> "$PWD/../../trace.log"; fi
 if [ "$side" = head ]; then
   echo '[{"Funcs":[{"Name":"Old","Position":{"File":"a.go","Line":1}},{"Name":"NewDead","Position":{"File":"a.go","Line":2}}]}]'
 else
@@ -116,6 +117,17 @@ esac
     const warm = await runStatic(opts);
     expect(await calls(log)).toEqual(["head modA"]);
     expect(warm.candidates).toEqual(cold.candidates);
+  });
+
+  test("concurrent reviews run one deadcode at a time and share one base run", async () => {
+    const { opts, log } = await fixture();
+    await writeFile(join(opts.root, "TRACE"), "");
+    const [a, b] = await Promise.all([runStatic(opts), runStatic(opts)]);
+    const trace = (await Bun.file(join(opts.root, "trace.log")).text()).trim().split("\n");
+    expect(trace).toEqual(["start", "end", "start", "end", "start", "end"]);
+    expect(await calls(log)).toEqual(["base modA", "head modA", "head modA"]);
+    expect(b.candidates).toEqual(a.candidates);
+    expect(a.candidates.filter(c => c.file === "modA/a.go")).toHaveLength(1);
   });
 
   test("another base sha misses the cache; no base sha disables it", async () => {

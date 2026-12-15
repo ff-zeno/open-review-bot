@@ -48,6 +48,7 @@ export async function loadGlobalConfig(root = ROOT): Promise<GlobalConfig> {
     fail(file, "omp.v2_profile must be a named profile");
   if (!(raw.concurrency >= 1)) fail(file, "concurrency must be >= 1");
   raw.omp_process_limit = parseBoundedInt(file, "omp_process_limit", raw.omp_process_limit, 1, 1024, 14);
+  raw.tool_memory_max_mb = parseBoundedInt(file, "tool_memory_max_mb", raw.tool_memory_max_mb, 1, 1_048_576, 5120);
   const work_dir = isAbsolute(raw.work_dir) ? raw.work_dir : join(root, raw.work_dir);
   const state_db = isAbsolute(raw.state_db) ? raw.state_db : join(root, raw.state_db);
   const pipeline = parsePipeline(file, raw.pipeline);

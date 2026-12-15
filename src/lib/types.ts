@@ -134,6 +134,8 @@ export interface GlobalConfig {
   concurrency: number;
   /** Daemon-wide maximum concurrent child agent processes across all jobs and stages. */
   omp_process_limit: number;
+  /** Shared memory limit in MiB for memory-scoped tools. */
+  tool_memory_max_mb?: number;
   poll_interval_s: number;
   /**
    * ISO-8601. Automatic reviews only for PRs opened (`created_at`) at/after this
