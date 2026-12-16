@@ -172,6 +172,8 @@ const DEEPSEEK_RATE: Rate = { input: 0.098, output: 0.294, cacheRead: 0.00294, c
 const OPENSCALE_DEEPSEEK_RATE: Rate = { input: 0.06, output: 0.24, cacheRead: 0.003, cacheWrite5m: 0, cacheWrite1h: 0 };
 // Refuseless deepseek-v4.1-flash-fast (api.refuseless.com/pricing, 2026-11-23).
 const REFUSELESS_DEEPSEEK_RATE: Rate = { input: 0.01, output: 0.08, cacheRead: 0.002, cacheWrite5m: 0, cacheWrite1h: 0 };
+// Refuseless deepseek-v4.1-flash-1214 (GET /v1/models, 2026-12-16).
+const REFUSELESS_DEEPSEEK_1214_RATE: Rate = { input: 0.04, output: 0.12, cacheRead: 0.003, cacheWrite5m: 0, cacheWrite1h: 0 };
 const REFUSELESS_GLM_RATE: Rate = { input: 0.12, output: 0.5, cacheRead: 0.025, cacheWrite5m: 0, cacheWrite1h: 0 };
 const XAI_GROK_RATE: Rate = { input: 3, output: 15, cacheRead: 0.75, cacheWrite5m: 0, cacheWrite1h: 0 };
 const OPENAI_SOL_RATE: Rate = { input: 2.5, output: 10, cacheRead: 0.625, cacheWrite5m: 0, cacheWrite1h: 0 };
@@ -196,6 +198,7 @@ function rateFor(provider: string, model: string | null): ModelRate | null {
   if ((provider === "openscale" || provider === "openscale-flux") && DEEPSEEK_IDS[id]) return { rate: OPENSCALE_DEEPSEEK_RATE };
   if (provider === "refuseless" || provider === "refuseless-flux") {
     if (id === "deepseek-v4.1-flash-fast") return { rate: REFUSELESS_DEEPSEEK_RATE };
+    if (id === "deepseek-v4.1-flash-1214") return { rate: REFUSELESS_DEEPSEEK_1214_RATE };
     if (id === "glm-5.3-flash-abliterated") return { rate: REFUSELESS_GLM_RATE };
   }
   if (provider.startsWith("openrouter") && GLM_IDS[id]) return { rate: GLM_RATE };

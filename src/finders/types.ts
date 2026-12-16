@@ -19,6 +19,8 @@ export const DEFAULT_PROVIDER_CONCURRENCY: Record<string, number> = {
   "refuseless/glm-5.3-flash-abliterated": 6,
   "refuseless-flux/deepseek-v4.1-flash-fast": 6,
   "refuseless-flux/glm-5.3-flash-abliterated": 6,
+  "refuseless/deepseek-v4.1-flash-1214": 6,
+  "refuseless-flux/deepseek-v4.1-flash-1214": 6,
   refuseless: 8,
   openscale: 8,
   deepinfra: 8,

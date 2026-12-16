@@ -17,6 +17,12 @@ providers:
         max_output: 262144
         request_max_tokens: 64000
         efforts: [low, high, max]
+      deepseek-v4.1-flash-1214:   # newer DeepSeek; costs more per token than -fast
+        price: { input: 0.04, cacheWrite5m: 0, cacheRead: 0.003, output: 0.12 }
+        context_window: 1048576
+        max_output: 131072
+        request_max_tokens: 64000
+        efforts: [low, high, max]
       glm-5.3-flash-abliterated:
         price: { input: 0.12, cacheWrite5m: 0, cacheRead: 0.025, output: 0.5 }
         context_window: 1048576
