@@ -504,7 +504,7 @@ export async function runV2Pipeline(opts: RunV2Opts): Promise<PipelineResult> {
       base_ref: meta.base_ref,
       max_inline: meta.max_inline,
       created_at: new Date().toISOString(),
-      lanes: ensureStaticLane(replayed.manifest.lanes),
+      lanes: ensureStaticLane(replayed.manifest.lanes, staticResult.errors),
     };
     await mkdir(join(runDir, "raw"), { recursive: true });
     for (const [id, res] of laneResults) {
@@ -618,7 +618,7 @@ export async function runV2Pipeline(opts: RunV2Opts): Promise<PipelineResult> {
           max_inline: opts.repo?.max_inline ?? 15,
         };
     const written = await writeRunDir({ outDir: runDir, diff, meta, records, pack: pack.name });
-    manifest = { ...written.manifest, lanes: ensureStaticLane(written.manifest.lanes) };
+    manifest = { ...written.manifest, lanes: ensureStaticLane(written.manifest.lanes, staticResult.errors) };
     laneResults = new Map();
     const ids = assignLaneIds(records.map(r => r.pass));
     for (let i = 0; i < records.length; i++) {

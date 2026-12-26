@@ -102,6 +102,19 @@ function reducedCoverageLine(review: Review, manifest: Manifest): string | null 
   return `⚠️ Reduced coverage: ${failed.length} of ${ran.length} finder lanes failed — ${details}. Findings come from the remaining lanes only.`;
 }
 
+function staticSkippedLine(staticErrors: readonly string[] | undefined, manifest: Manifest): string | null {
+  const raw = staticErrors !== undefined
+    ? staticErrors
+    : (() => {
+        const reason = manifest.lanes.find(l => l.id === "static")?.skip_reason ?? "";
+        const prefix = "static checks skipped: ";
+        return reason.startsWith(prefix) ? [reason.slice(prefix.length)] : [];
+      })();
+  const details = raw.map(e => coverageTruncate(coverageReason(e))).filter(Boolean);
+  if (!details.length) return null;
+  return `⚠️ Static checks skipped: ${details.join("; ")}.`;
+}
+
 const TABLE_HEADER = "|  | ID | Title | Location |\n|---|---|---|---|";
 
 /** Why a finding got no inline comment. */
@@ -421,6 +434,8 @@ export interface PostPlanOptions {
   omit?: ReadonlySet<number>;
   /** Per-comment character cap; tests only. Production always uses COMMENT_MAX. */
   commentMax?: number;
+  /** Errors from the static-check stage (from `static.json`); surfaced as a warning when non-empty. */
+  staticErrors?: readonly string[];
 }
 
 export function buildPostPlan(
@@ -428,7 +443,7 @@ export function buildPostPlan(
   manifest: Manifest,
   hunks: DiffHunks,
   triage?: TriageResult,
-  { omit, commentMax = COMMENT_MAX }: PostPlanOptions = {},
+  { omit, commentMax = COMMENT_MAX, staticErrors }: PostPlanOptions = {},
 ): PostPlan {
   const commitSha = manifest.head_sha;
   // IDs come from the full review, before anything is left out, so they match the stored result.
@@ -464,10 +479,11 @@ export function buildPostPlan(
   }
   const summaryOnly = overflow.map(o => o.f);
   const reducedCoverage = reducedCoverageLine(review, manifest);
+  const staticSkipped = staticSkippedLine(staticErrors, manifest);
 
   if (triage?.shape === "skip" && review.findings.length === 0) {
     return {
-      summaryMarkdown: [headerLine(review.findings, commitSha), reducedCoverage, ...memoryNotes(review), "", `**No review needed.** ${skipReason(triage)} open-review-bot approves this PR.`].filter(Boolean).join("\n"),
+      summaryMarkdown: [headerLine(review.findings, commitSha), reducedCoverage, staticSkipped, ...memoryNotes(review), "", `**No review needed.** ${skipReason(triage)} open-review-bot approves this PR.`].filter(Boolean).join("\n"),
       extraComments: [],
       inline,
       summaryOnly,
@@ -479,6 +495,7 @@ export function buildPostPlan(
   const countLine = [
     headerLine(published, commitSha),
     ...(reducedCoverage ? [reducedCoverage] : []),
+    ...(staticSkipped ? [staticSkipped] : []),
     ...(triage ? [triageSummary(triage)] : []),
     ...memoryNotes(review),
     ...(total ? [`Finding IDs ${findingId(1)}–${findingId(total)} are positions in ${reviewRef}; they do not identify findings in any other review.`] : []),
@@ -557,7 +574,7 @@ export async function writePostPlan(plan: PostPlan, outDir: string): Promise<voi
   }
 }
 
-async function loadRun(runDir: string): Promise<{ review: Review; manifest: Manifest; hunks: DiffHunks; triage?: TriageResult }> {
+async function loadRun(runDir: string): Promise<{ review: Review; manifest: Manifest; hunks: DiffHunks; triage?: TriageResult; staticErrors?: string[] }> {
   const result = await validateRun(runDir);
   if (!result.ok || !result.review || !result.manifest) {
     throw new Error(`invalid review: ${result.errors.join("; ")}`);
@@ -565,12 +582,24 @@ async function loadRun(runDir: string): Promise<{ review: Review; manifest: Mani
   const hunks = (await Bun.file(join(runDir, "diff-hunks.json")).json()) as DiffHunks;
   const triageFile = Bun.file(join(runDir, "triage.json"));
   const triage = await triageFile.exists() ? await triageFile.json() as TriageResult : undefined;
-  return { review: result.review, manifest: result.manifest, hunks, triage };
+  const staticFile = Bun.file(join(runDir, "static.json"));
+  let staticErrors: string[] | undefined;
+  if (await staticFile.exists()) {
+    try {
+      const parsed = (await staticFile.json()) as { errors?: unknown };
+      if (Array.isArray(parsed.errors)) {
+        staticErrors = parsed.errors.filter((e): e is string => typeof e === "string" && e.trim().length > 0);
+      }
+    } catch {
+      // Malformed static.json should not block rendering.
+    }
+  }
+  return { review: result.review, manifest: result.manifest, hunks, triage, staticErrors };
 }
 
 export async function renderShadow(runDir: string, _metrics?: LaneMetrics): Promise<PostPlan> {
-  const { review, manifest, hunks, triage } = await loadRun(runDir);
-  const plan = buildPostPlan(review, manifest, hunks, triage);
+  const { review, manifest, hunks, triage, staticErrors } = await loadRun(runDir);
+  const plan = buildPostPlan(review, manifest, hunks, triage, { staticErrors });
   const parts = [plan.summaryMarkdown];
   for (const extra of plan.extraComments) {
     parts.push("", extra.body);
@@ -587,6 +616,6 @@ export async function renderShadow(runDir: string, _metrics?: LaneMetrics): Prom
  * and writes nothing, so the run directory keeps the complete review and its rendering as evidence.
  */
 export async function planPublication(runDir: string, omit: ReadonlySet<number>): Promise<PostPlan> {
-  const { review, manifest, hunks, triage } = await loadRun(runDir);
-  return buildPostPlan(review, manifest, hunks, triage, { omit });
+  const { review, manifest, hunks, triage, staticErrors } = await loadRun(runDir);
+  return buildPostPlan(review, manifest, hunks, triage, { omit, staticErrors });
 }

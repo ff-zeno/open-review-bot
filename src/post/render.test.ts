@@ -617,4 +617,30 @@ describe("writePostPlan", () => {
     expect(plan.extraComments.every(c => c.body.length <= COMMENT_MAX)).toBe(true);
     expect(rendered.split("\n").filter(line => /^F\d{3} \[P3\] src\/very\/long\/path/.test(line))).toHaveLength(findings.length);
   });
+
+  test("emits a static checks skipped warning when staticErrors are present", () => {
+    const plan = buildPostPlan(
+      review([finding({ line: 4 })]),
+      manifest(),
+      hunks,
+      undefined,
+      { staticErrors: ["react-ts static: skip tsc/eslint (no node_modules in checkout)"] },
+    );
+    expect(plan.summaryMarkdown).toContain("⚠️ Static checks skipped: react-ts static: skip tsc/eslint (no node_modules in checkout).");
+
+    const fromManifest = buildPostPlan(
+      review([]),
+      manifest({
+        lanes: [
+          runLane("correctness"),
+          { id: "static", lane: "static", status: "skipped", skip_reason: "static checks skipped: opengrep missing" },
+        ],
+      }),
+      hunks,
+    );
+    expect(fromManifest.summaryMarkdown).toContain("⚠️ Static checks skipped: opengrep missing.");
+
+    const clean = buildPostPlan(review([]), manifest(), hunks, undefined, { staticErrors: [] });
+    expect(clean.summaryMarkdown).not.toContain("Static checks skipped");
+  });
 });
