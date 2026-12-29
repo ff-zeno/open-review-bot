@@ -72,5 +72,14 @@ export function renderCluster(cluster: ClusterPayload): string {
  */
 export function renderPacket(packet: Packet): string {
   const body = packet.clusters.map(renderCluster).join("\n\n");
-  return [`# Finder packet ${packet.id}`, "", "Context is complete. You have no tools. Review only this packet.", "", body].join("\n");
+  const staticStatus = packet.staticErrors && packet.staticErrors.length > 0
+    ? [
+        "",
+        "### Static checks status",
+        "Some static checks did not run:",
+        ...packet.staticErrors.map(e => `- ${e}`),
+        "Do not assume those tools caught defects in this packet.",
+      ]
+    : [];
+  return [`# Finder packet ${packet.id}`, "", "Context is complete. You have no tools. Review only this packet.", ...staticStatus, "", body].join("\n");
 }

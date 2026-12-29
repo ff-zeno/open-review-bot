@@ -15,7 +15,7 @@ providers:
         price: { input: 0.01, cacheWrite5m: 0, cacheRead: 0.002, output: 0.08 }
         context_window: 1048576
         max_output: 262144
-        request_max_tokens: 64000
+        request_max_tokens: 128000   # at 64000, large packets hit the output limit before answering
         efforts: [low, high, max]
       deepseek-v4.1-flash-1214:   # newer DeepSeek; costs more per token than -fast
         price: { input: 0.04, cacheWrite5m: 0, cacheRead: 0.003, output: 0.12 }

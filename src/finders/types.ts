@@ -61,6 +61,8 @@ export interface Packet {
   clusters: ClusterPayload[];
   tokens: number;
   lanes: string[];
+  /** Static checks that did not run, so finders do not assume those tools caught defects. */
+  staticErrors?: string[];
 }
 
 /** One lane focus × one packet, only for lanes the router kept on clusters in that packet. */
@@ -76,6 +78,7 @@ export interface BuildPacketsOpts {
   plan?: RoutePlan;
   relmap?: RelatedMap;
   staticCandidates?: Candidate[];
+  staticErrors?: readonly string[];
   clusterBudget?: number;
   packetBudget?: number;
   lanes?: string[];

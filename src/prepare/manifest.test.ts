@@ -89,4 +89,10 @@ describe("static manifest lane", () => {
     expect(first[0]?.id).toBe("static");
     expect(ensureStaticLane(first)).toHaveLength(1);
   });
+
+  test("skipped static checks replace the lane's skip reason without adding a lane", () => {
+    const updated = ensureStaticLane(ensureStaticLane([]), ["tsc timed out", "eslint missing"]);
+    expect(updated).toHaveLength(1);
+    expect(updated[0]?.skip_reason).toBe("static checks skipped: tsc timed out; eslint missing");
+  });
 });

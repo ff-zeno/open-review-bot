@@ -500,6 +500,12 @@ async function redactPackets(packets: Packet[], redactFn: PacketRedactor): Promi
       };
     }),
   }));
+  for (const packet of cloned) {
+    if (!packet.staticErrors) continue;
+    const errors = [...packet.staticErrors];
+    packet.staticErrors = errors;
+    errors.forEach((value, i) => slots.push({ value, apply: next => { errors[i] = next; } }));
+  }
 
   if (slots.length === 0) return cloned;
 
@@ -578,9 +584,12 @@ export async function buildPackets(opts: BuildPacketsWithEgressOpts): Promise<Bu
     ...(opts.headTree != null ? { headTree: opts.headTree } : {}),
     ...(opts.relmapFraction != null ? { relmapFraction: opts.relmapFraction } : {}),
   };
+  const staticErrors = (opts.staticErrors ?? []).map(e => e.trim()).filter(Boolean);
+  const withStaticErrors = (packets: Packet[]): Packet[] =>
+    staticErrors.length > 0 ? packets.map(p => ({ ...p, staticErrors })) : packets;
   const fullPackets = packPayloads(payloadsFor(plan.clusters, opts.diff, relmap, candidates, payloadOpts), large, packetBudget, nonServiceDirs);
   if (opts.localLaneDiff == null) {
-    const packets = await redactPackets(fullPackets, redactFn);
+    const packets = await redactPackets(withStaticErrors(fullPackets), redactFn);
     return { packets, passes: passesFor(packets), plan };
   }
 
@@ -595,7 +604,7 @@ export async function buildPackets(opts: BuildPacketsWithEgressOpts): Promise<Bu
       .map(p => ({ ...p, id: `${p.id}${LOCAL_PACKET_SUFFIX}` })),
     "local",
   );
-  const packets = await redactPackets([...crossPackets, ...localPackets], redactFn);
+  const packets = await redactPackets(withStaticErrors([...crossPackets, ...localPackets]), redactFn);
   return { packets, passes: passesFor(packets), plan };
 }
 

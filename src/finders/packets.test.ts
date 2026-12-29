@@ -419,6 +419,24 @@ describe("buildPackets", () => {
     expect(new Set(plain.passes.map(p => p.lane))).toEqual(new Set(["correctness", "hygiene", "docs-kb"]));
   });
 
+  test("every packet, full or local, names the skipped static checks with secrets redacted", async () => {
+    const diff = fileDiff("pkg/a.go", "x");
+    const base = {
+      diff,
+      relmap: {},
+      plan: { clusters: [cluster({ id: "pkg", files: ["pkg/a.go"], lanes: ["correctness", "hygiene"] })] },
+      staticErrors: ["tsc failed: token hunter2", "  "],
+      redact: async (text: string) => text.replaceAll("hunter2", "[REDACTED]"),
+    };
+    for (const built of [await buildPackets(base), await buildPackets({ ...base, localLaneDiff: diff })]) {
+      expect(built.packets.length).toBeGreaterThan(0);
+      for (const packet of built.packets) {
+        expect(packet.staticErrors).toEqual(["tsc failed: token [REDACTED]"]);
+        expect(renderPacket(packet)).toContain("- tsc failed: token [REDACTED]");
+      }
+    }
+  });
+
   test("strips denied relmap files using repo.deny_paths and built-in denylist", async () => {
     const diff = fileDiff("pkg/a.go", "return 1");
     const relmap: RelatedMap = {

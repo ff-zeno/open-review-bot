@@ -34,5 +34,15 @@ describe("renderPacket", () => {
       expect(text).toContain(`hint-${id}`);
     }
     expect(text).toContain("already candidates");
+    expect(text).not.toContain("Static checks status");
+  });
+
+  test("tells finders which static checks did not run", () => {
+    const text = renderPacket({
+      id: "p1", tokens: 10, lanes: ["contracts"], clusters: [cluster("a", ["contracts"])],
+      staticErrors: ["react-ts static: skip tsc/eslint (no node_modules in checkout)"],
+    });
+    expect(text).toContain("### Static checks status");
+    expect(text).toContain("- react-ts static: skip tsc/eslint (no node_modules in checkout)");
   });
 });

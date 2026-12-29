@@ -536,6 +536,7 @@ export async function runV2Pipeline(opts: RunV2Opts): Promise<PipelineResult> {
       plan,
       relmap,
       staticCandidates: staticResult.candidates,
+      staticErrors: staticResult.errors,
       pack,
       repo: opts.repo,
       root: opts.cfg.root,

@@ -24,7 +24,7 @@ Producer and consumer contracts the change touches:
 - Response transformers in the project HTTP client wrapper that drop fields the new consumer needs.
 - Fixtures and tests still sending an old shape after a contract change.
 
-Skip anything eslint or `tsc --noEmit` already reports.
+Skip anything eslint or `tsc --noEmit` already reports when those checks ran; if the packet's Static checks status notes that eslint or tsc was skipped, do not assume they caught type or lint defects.
 
 ## Do not report
 
